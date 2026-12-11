@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Settings } from 'lucide-react';
+import { Heart, Settings } from 'lucide-react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { auth } from './firebase';
 import type {
   AnniversaryConfig,
   MediaAssetUrls,
@@ -20,6 +22,8 @@ import {
   saveMediaBlobToStorage,
 } from './utils/indexedDbStorage';
 import type { KeepsakeBundle } from './utils/keepsakeBundle';
+import { parseShareIdFromSearch } from './utils/cloudShareHelpers';
+import { loadSharedSurpriseFromCloud } from './utils/cloudSurpriseService';
 import {
   HEART_TRANSITION_LOCK_MS,
   canTriggerHeartTransition,
@@ -65,6 +69,20 @@ export default function App() {
   const [playbackBlocked, setPlaybackBlocked] = useState(false);
   const userPausedRef = useRef(false);
 
+  // Firebase Auth & shared WhatsApp link (?s=<shareId>) state
+  const [authReady, setAuthReady] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [activeShareId, setActiveShareId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? parseShareIdFromSearch(window.location.search) : null
+  );
+  const [sharedStatus, setSharedStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'not_found' | 'error'
+  >(() =>
+    typeof window !== 'undefined' && parseShareIdFromSearch(window.location.search)
+      ? 'loading'
+      : 'idle'
+  );
+
   // Heart transition lock + romantic celebration bursts
   const isTransitioningRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
@@ -73,21 +91,51 @@ export default function App() {
   const [celebrationBurst, setCelebrationBurst] =
     useState<CelebrationBurstConfig | null>(null);
 
-  // Load persisted text + media blobs from IndexedDB on startup
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  // Load either shared surprise (?s=<shareId>) from Firestore OR local IndexedDB + keepsake-bundle.json
   useEffect(() => {
     let active = true;
-    loadAnniversaryStorage().then(({ config: loadedConfig, mediaUrls: loadedUrls }) => {
-      if (!active) return;
-      setConfig(loadedConfig);
-      setMediaUrls(loadedUrls);
-    });
+
+    if (activeShareId) {
+      setSharedStatus('loading');
+      loadSharedSurpriseFromCloud(activeShareId)
+        .then((result) => {
+          if (!active) return;
+          if (result.status === 'not_found') {
+            setSharedStatus('not_found');
+            return;
+          }
+          setConfig(result.config);
+          setMediaUrls(result.mediaUrls);
+          setSharedStatus('ready');
+        })
+        .catch(() => {
+          if (!active) return;
+          setSharedStatus('error');
+        });
+    } else {
+      setSharedStatus('idle');
+      loadAnniversaryStorage().then(({ config: loadedConfig, mediaUrls: loadedUrls }) => {
+        if (!active) return;
+        setConfig(loadedConfig);
+        setMediaUrls(loadedUrls);
+      });
+    }
+
     return () => {
       active = false;
       if (transitionTimerRef.current !== null) {
         window.clearTimeout(transitionTimerRef.current);
       }
     };
-  }, []);
+  }, [activeShareId]);
 
   // Preload newly uploaded audio without restarting or resetting on page changes
   useEffect(() => {
@@ -454,6 +502,74 @@ export default function App() {
     }
   };
 
+  const handleSwitchToLocalStudio = () => {
+    if (typeof window !== 'undefined') {
+      const nextUrl = `${window.location.pathname}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+    setActiveShareId(null);
+    setSharedStatus('idle');
+  };
+
+  if (activeShareId && sharedStatus === 'loading') {
+    return (
+      <div
+        data-testid="shared-loading-screen"
+        className="relative min-h-screen w-full sunlit-canvas text-[#4B2E26] flex items-center justify-center px-6"
+      >
+        <AmbientBackdrop />
+        <div className="relative z-10 max-w-sm w-full rounded-3xl bg-white/85 border border-[#E8D2C6] shadow-lg p-8 text-center space-y-4">
+          <div className="h-14 w-14 mx-auto rounded-full bg-[#FAD1DF] text-[#C94162] flex items-center justify-center animate-heartbeat">
+            <Heart className="w-7 h-7 fill-current" />
+          </div>
+          <h1 className="font-serif text-2xl font-bold">Opening Your Surprise...</h1>
+          <p className="text-sm text-[#7C584E]">
+            Loading photos, letters, and your song.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (activeShareId && (sharedStatus === 'not_found' || sharedStatus === 'error')) {
+    return (
+      <div
+        data-testid="shared-error-screen"
+        className="relative min-h-screen w-full sunlit-canvas text-[#4B2E26] flex items-center justify-center px-6"
+      >
+        <AmbientBackdrop />
+        <div className="relative z-10 max-w-md w-full rounded-3xl bg-white/90 border border-[#E8D2C6] shadow-lg p-8 text-center space-y-4">
+          <h1 className="font-serif text-2xl font-bold">
+            {sharedStatus === 'not_found'
+              ? 'Surprise Link Not Found'
+              : 'Could Not Load Surprise'}
+          </h1>
+          <p className="text-sm text-[#7C584E] leading-relaxed">
+            {sharedStatus === 'not_found'
+              ? 'This anniversary link is incomplete or no longer available. Ask the sender to share the full link again.'
+              : 'Please check your internet connection and reload the page.'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#E65C7B] text-white text-sm font-semibold hover:bg-[#D64969] cursor-pointer"
+            >
+              Try Again
+            </button>
+            <button
+              type="button"
+              onClick={handleSwitchToLocalStudio}
+              className="px-4 py-2.5 min-h-[44px] rounded-xl border border-[#DFC7BD] bg-white text-sm font-semibold text-[#4B2E26] hover:bg-[#FFF4EE] cursor-pointer"
+            >
+              Create Your Own
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative min-h-screen w-full sunlit-canvas text-[#4B2E26] selection:bg-[#FAD1DF] selection:text-[#4B2E26]">
       {/* Persistent audio element across all four pages */}
@@ -594,6 +710,8 @@ export default function App() {
         onResetAll={handleResetAll}
         onPreviewPage={handleNavigatePage}
         onClose={() => setStudioOpen(false)}
+        currentUser={currentUser}
+        authReady={authReady}
       />
     </div>
   );

@@ -1,0 +1,216 @@
+{
+  "entities": {
+    "SurpriseKeepsake": {
+      "title": "SurpriseKeepsake",
+      "description": "A shareable 4-year anniversary surprise website package with custom names, written letters, captions, and media manifest.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the creator who published this surprise link.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partnerOneName": {
+          "type": "string",
+          "description": "First partner display name on the welcome screen.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "partnerTwoName": {
+          "type": "string",
+          "description": "Second partner display name on the welcome screen.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "welcomeSubtitle": {
+          "type": "string",
+          "description": "Romantic subtitle displayed on Page 1.",
+          "maxLength": 200
+        },
+        "welcomeTapHint": {
+          "type": "string",
+          "description": "Prompt label displayed beneath the Page 1 heart button.",
+          "maxLength": 140
+        },
+        "togetherDaysLabel": {
+          "type": "string",
+          "description": "Top milestone plaque text.",
+          "maxLength": 120
+        },
+        "loveLetterTitle": {
+          "type": "string",
+          "description": "Heading for Page 2 Love Letter.",
+          "maxLength": 120
+        },
+        "loveLetterBody": {
+          "type": "string",
+          "description": "Complete multi-paragraph love letter text.",
+          "maxLength": 25000
+        },
+        "memoriesTitle": {
+          "type": "string",
+          "description": "Heading for Page 3 Memories Gallery.",
+          "maxLength": 120
+        },
+        "memoriesSubtitle": {
+          "type": "string",
+          "description": "Subtitle for Page 3 Memories Gallery.",
+          "maxLength": 200
+        },
+        "photoCaptions": {
+          "type": "array",
+          "description": "Exactly 10 optional captions for gallery photo slots."
+        },
+        "photoFrameStyles": {
+          "type": "array",
+          "description": "Exactly 10 frame styles (polaroid, scrapbook, postcard) for gallery slots."
+        },
+        "photoChunkCounts": {
+          "type": "array",
+          "description": "Exactly 10 integer chunk counts (0 if empty, 1..10 if uploaded) for gallery slots."
+        },
+        "musicTitle": {
+          "type": "string",
+          "description": "Display title of the uploaded background song.",
+          "maxLength": 160
+        },
+        "musicMime": {
+          "type": "string",
+          "description": "MIME type of the background song.",
+          "maxLength": 64
+        },
+        "musicChunks": {
+          "type": "integer",
+          "description": "Number of asset chunks stored for the background song (0..40)."
+        },
+        "finalTitle": {
+          "type": "string",
+          "description": "Heading for Page 4 Final Surprise.",
+          "maxLength": 120
+        },
+        "finalMessage": {
+          "type": "string",
+          "description": "Final surprise romantic message text.",
+          "maxLength": 25000
+        },
+        "finalClosingLine": {
+          "type": "string",
+          "description": "Closing line at the bottom of Page 4.",
+          "maxLength": 160
+        },
+        "finalImageChunks": {
+          "type": "integer",
+          "description": "Number of asset chunks stored for the final photograph (0..10)."
+        },
+        "finalImageMime": {
+          "type": "string",
+          "description": "MIME type of the final photograph.",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "partnerOneName",
+        "partnerTwoName",
+        "welcomeSubtitle",
+        "welcomeTapHint",
+        "togetherDaysLabel",
+        "loveLetterTitle",
+        "loveLetterBody",
+        "memoriesTitle",
+        "memoriesSubtitle",
+        "photoCaptions",
+        "photoFrameStyles",
+        "photoChunkCounts",
+        "musicTitle",
+        "musicMime",
+        "musicChunks",
+        "finalTitle",
+        "finalMessage",
+        "finalClosingLine",
+        "finalImageChunks",
+        "finalImageMime",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SurpriseAssetChunk": {
+      "title": "SurpriseAssetChunk",
+      "description": "A size-bounded base64 media chunk belonging to a shared anniversary surprise.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the creator who owns the parent surprise.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Asset category (photo, final, or music).",
+          "enum": ["photo", "final", "music"]
+        },
+        "slotIndex": {
+          "type": "integer",
+          "description": "Gallery slot index (0..9) or -1 for final/music."
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "description": "Zero-based chunk index (0..39)."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Media MIME type.",
+          "maxLength": 64
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Original file name.",
+          "maxLength": 180
+        },
+        "data": {
+          "type": "string",
+          "description": "Base64 payload slice capped below Firestore document limits.",
+          "minLength": 1,
+          "maxLength": 450000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "kind",
+        "slotIndex",
+        "chunkIndex",
+        "mimeType",
+        "fileName",
+        "data",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/surprises/{shareId}": {
+      "schema": { "$ref": "#/entities/SurpriseKeepsake" },
+      "description": "Shareable anniversary surprise documents keyed by random capability token shareId."
+    },
+    "/surprises/{shareId}/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/SurpriseAssetChunk" },
+      "description": "Media chunks (photos and background music) belonging to a shared anniversary surprise."
+    }
+  }
+}

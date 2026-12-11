@@ -1,0 +1,279 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShareId(shareId) {
+      return shareId is string && shareId.size() >= 12 && shareId.size() <= 64 && shareId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidSurpriseKeepsake(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'partnerOneName',
+          'partnerTwoName',
+          'welcomeSubtitle',
+          'welcomeTapHint',
+          'togetherDaysLabel',
+          'loveLetterTitle',
+          'loveLetterBody',
+          'memoriesTitle',
+          'memoriesSubtitle',
+          'photoCaptions',
+          'photoFrameStyles',
+          'photoChunkCounts',
+          'musicTitle',
+          'musicMime',
+          'musicChunks',
+          'finalTitle',
+          'finalMessage',
+          'finalClosingLine',
+          'finalImageChunks',
+          'finalImageMime',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'partnerOneName',
+          'partnerTwoName',
+          'welcomeSubtitle',
+          'welcomeTapHint',
+          'togetherDaysLabel',
+          'loveLetterTitle',
+          'loveLetterBody',
+          'memoriesTitle',
+          'memoriesSubtitle',
+          'photoCaptions',
+          'photoFrameStyles',
+          'photoChunkCounts',
+          'musicTitle',
+          'musicMime',
+          'musicChunks',
+          'finalTitle',
+          'finalMessage',
+          'finalClosingLine',
+          'finalImageChunks',
+          'finalImageMime',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId == request.auth.uid &&
+        data.partnerOneName is string &&
+        data.partnerOneName.size() >= 1 &&
+        data.partnerOneName.size() <= 80 &&
+        data.partnerTwoName is string &&
+        data.partnerTwoName.size() >= 1 &&
+        data.partnerTwoName.size() <= 80 &&
+        data.welcomeSubtitle is string &&
+        data.welcomeSubtitle.size() <= 200 &&
+        data.welcomeTapHint is string &&
+        data.welcomeTapHint.size() <= 140 &&
+        data.togetherDaysLabel is string &&
+        data.togetherDaysLabel.size() <= 120 &&
+        data.loveLetterTitle is string &&
+        data.loveLetterTitle.size() <= 120 &&
+        data.loveLetterBody is string &&
+        data.loveLetterBody.size() <= 25000 &&
+        data.memoriesTitle is string &&
+        data.memoriesTitle.size() <= 120 &&
+        data.memoriesSubtitle is string &&
+        data.memoriesSubtitle.size() <= 200 &&
+        data.photoCaptions is list &&
+        data.photoCaptions.size() == 10 &&
+        data.photoCaptions[0] is string &&
+        data.photoCaptions[0].size() <= 240 &&
+        data.photoFrameStyles is list &&
+        data.photoFrameStyles.size() == 10 &&
+        data.photoFrameStyles[0] is string &&
+        data.photoFrameStyles[0] in ['polaroid', 'scrapbook', 'postcard'] &&
+        data.photoChunkCounts is list &&
+        data.photoChunkCounts.size() == 10 &&
+        data.photoChunkCounts[0] is int &&
+        data.photoChunkCounts[0] >= 0 &&
+        data.photoChunkCounts[0] <= 10 &&
+        data.musicTitle is string &&
+        data.musicTitle.size() <= 160 &&
+        data.musicMime is string &&
+        data.musicMime.size() <= 64 &&
+        data.musicChunks is int &&
+        data.musicChunks >= 0 &&
+        data.musicChunks <= 40 &&
+        data.finalTitle is string &&
+        data.finalTitle.size() <= 120 &&
+        data.finalMessage is string &&
+        data.finalMessage.size() <= 25000 &&
+        data.finalClosingLine is string &&
+        data.finalClosingLine.size() <= 160 &&
+        data.finalImageChunks is int &&
+        data.finalImageChunks >= 0 &&
+        data.finalImageChunks <= 10 &&
+        data.finalImageMime is string &&
+        data.finalImageMime.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAssetChunk(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'kind',
+          'slotIndex',
+          'chunkIndex',
+          'mimeType',
+          'fileName',
+          'data',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'kind',
+          'slotIndex',
+          'chunkIndex',
+          'mimeType',
+          'fileName',
+          'data',
+          'createdAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId == request.auth.uid &&
+        data.kind is string &&
+        data.kind in ['photo', 'final', 'music'] &&
+        data.slotIndex is int &&
+        data.slotIndex >= -1 &&
+        data.slotIndex <= 9 &&
+        data.chunkIndex is int &&
+        data.chunkIndex >= 0 &&
+        data.chunkIndex <= 39 &&
+        data.mimeType is string &&
+        data.mimeType.size() <= 64 &&
+        data.fileName is string &&
+        data.fileName.size() <= 180 &&
+        data.data is string &&
+        data.data.size() >= 1 &&
+        data.data.size() <= 450000 &&
+        data.createdAt is timestamp;
+    }
+
+    // 4. Shareable Surprise Keepsakes
+    match /surprises/{shareId} {
+      // Exact capability-link get for WhatsApp recipients (never list/browse others)
+      allow get: if isValidShareId(shareId);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser() &&
+        isValidShareId(shareId) &&
+        isValidSurpriseKeepsake(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidShareId(shareId) &&
+        isValidSurpriseKeepsake(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'partnerOneName',
+          'partnerTwoName',
+          'welcomeSubtitle',
+          'welcomeTapHint',
+          'togetherDaysLabel',
+          'loveLetterTitle',
+          'loveLetterBody',
+          'memoriesTitle',
+          'memoriesSubtitle',
+          'photoCaptions',
+          'photoFrameStyles',
+          'photoChunkCounts',
+          'musicTitle',
+          'musicMime',
+          'musicChunks',
+          'finalTitle',
+          'finalMessage',
+          'finalClosingLine',
+          'finalImageChunks',
+          'finalImageMime',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() &&
+        isValidShareId(shareId) &&
+        existing().ownerId == request.auth.uid;
+
+      // Media chunks subcollection (photos + music)
+      match /assets/{assetId} {
+        allow get: if isValidShareId(shareId) &&
+          isValidId(assetId) &&
+          exists(/databases/$(database)/documents/surprises/$(shareId));
+
+        allow list: if isSignedIn() &&
+          isValidShareId(shareId) &&
+          existing().ownerId == request.auth.uid &&
+          get(/databases/$(database)/documents/surprises/$(shareId)).data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isValidShareId(shareId) &&
+          isValidId(assetId) &&
+          isValidAssetChunk(incoming()) &&
+          incoming().createdAt == request.time &&
+          get(/databases/$(database)/documents/surprises/$(shareId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedUser() &&
+          isValidShareId(shareId) &&
+          isValidId(assetId) &&
+          isValidAssetChunk(incoming()) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          get(/databases/$(database)/documents/surprises/$(shareId)).data.ownerId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'kind',
+            'slotIndex',
+            'chunkIndex',
+            'mimeType',
+            'fileName',
+            'data'
+          ]);
+
+        allow delete: if isVerifiedUser() &&
+          isValidShareId(shareId) &&
+          isValidId(assetId) &&
+          existing().ownerId == request.auth.uid &&
+          get(/databases/$(database)/documents/surprises/$(shareId)).data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}

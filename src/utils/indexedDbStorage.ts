@@ -502,3 +502,137 @@ export async function clearAllAnniversaryStorage(): Promise<void> {
   }
 }
 
+export interface CollectedMediaItem {
+  base64: string;
+  mimeType: string;
+  fileName: string;
+  byteSize: number;
+}
+
+async function compressImageForCloud(blob: Blob): Promise<Blob> {
+  if (
+    blob.type === 'image/gif' ||
+    blob.type === 'image/svg+xml' ||
+    typeof document === 'undefined'
+  ) {
+    return blob;
+  }
+
+  // Already small enough to fit comfortably inside a single Firestore chunk
+  if (blob.size <= 260 * 1024) {
+    return blob;
+  }
+
+  try {
+    const imgUrl = URL.createObjectURL(blob);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode failed'));
+      el.src = imgUrl;
+    });
+    URL.revokeObjectURL(imgUrl);
+
+    const maxDim = 1280;
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return blob;
+    ctx.drawImage(img, 0, 0, width, height);
+
+    for (const quality of [0.84, 0.72, 0.6]) {
+      const candidate = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', quality)
+      );
+      if (candidate && candidate.size < blob.size) {
+        if (candidate.size <= 270 * 1024 || quality === 0.6) {
+          return candidate;
+        }
+      }
+    }
+    return blob;
+  } catch {
+    return blob;
+  }
+}
+
+async function blobToCollectedMedia(
+  blob: Blob,
+  fileName: string,
+  mimeType: string,
+  isImage: boolean
+): Promise<CollectedMediaItem> {
+  const finalBlob = isImage ? await compressImageForCloud(blob) : blob;
+  const dataUrl = await blobToDataUrl(finalBlob);
+  const commaIdx = dataUrl.indexOf(',');
+  const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  return {
+    base64,
+    mimeType: finalBlob.type || mimeType || 'application/octet-stream',
+    fileName,
+    byteSize: finalBlob.size,
+  };
+}
+
+async function bundledItemToCollectedMedia(
+  item: BundledMediaItem | null | undefined,
+  isImage: boolean
+): Promise<CollectedMediaItem | null> {
+  if (!item) return null;
+  const blob = item.dataUrl.startsWith('data:')
+    ? dataUrlToBlob(item.dataUrl)
+    : await fetch(item.dataUrl).then((r) => r.blob()).catch(() => null);
+  if (!blob) return null;
+  return blobToCollectedMedia(blob, item.fileName, item.mimeType, isImage);
+}
+
+export async function collectCurrentMediaForCloud(): Promise<{
+  photos: Array<CollectedMediaItem | null>;
+  finalImage: CollectedMediaItem | null;
+  music: CollectedMediaItem | null;
+}> {
+  const bundled = await fetchBundledDefaults();
+  const mediaMap = new Map<string, StoredMediaRecord>();
+
+  try {
+    const db = await openDatabase();
+    const records = await readAllMedia(db);
+    db.close();
+    for (const rec of records) {
+      if (rec && rec.blob) {
+        mediaMap.set(rec.id, rec);
+      }
+    }
+  } catch {
+    // Fallback to bundled media if IndexedDB unavailable
+  }
+
+  const photos: Array<CollectedMediaItem | null> = [];
+  for (let idx = 0; idx < GALLERY_SLOT_COUNT; idx++) {
+    const rec = mediaMap.get(`photo-${idx}`);
+    if (rec) {
+      photos.push(await blobToCollectedMedia(rec.blob, rec.fileName, rec.mimeType, true));
+    } else {
+      photos.push(await bundledItemToCollectedMedia(bundled?.media.photos[idx], true));
+    }
+  }
+
+  const finalRec = mediaMap.get('final-image');
+  const finalImage = finalRec
+    ? await blobToCollectedMedia(finalRec.blob, finalRec.fileName, finalRec.mimeType, true)
+    : await bundledItemToCollectedMedia(bundled?.media.finalImage, true);
+
+  const musicRec = mediaMap.get('bg-music');
+  const music = musicRec
+    ? await blobToCollectedMedia(musicRec.blob, musicRec.fileName, musicRec.mimeType, false)
+    : await bundledItemToCollectedMedia(bundled?.media.music, false);
+
+  return { photos, finalImage, music };
+}
+
+

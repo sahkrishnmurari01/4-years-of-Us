@@ -1,10 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Copy,
   Download,
+  ExternalLink,
   Eye,
   FileUp,
   ImagePlus,
+  Link2,
+  LogOut,
+  MessageCircle,
   Music,
   Pause,
   Play,
@@ -14,6 +19,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { signInWithPopup, signOut, type User } from 'firebase/auth';
+import { auth, googleProvider } from '../firebase';
 import type {
   AnniversaryConfig,
   MediaAssetUrls,
@@ -34,6 +41,14 @@ import {
   formatByteSize,
   parseKeepsakeBundle,
 } from '../utils/keepsakeBundle';
+import {
+  buildShareUrl,
+  buildWhatsAppShareUrl,
+} from '../utils/cloudShareHelpers';
+import {
+  getSavedPublishedShareId,
+  publishSurpriseToCloud,
+} from '../utils/cloudSurpriseService';
 
 interface CustomizationPanelProps {
   isOpen: boolean;
@@ -54,6 +69,8 @@ interface CustomizationPanelProps {
   onResetAll: () => Promise<AnniversaryConfig>;
   onPreviewPage: (page: PageId) => void;
   onClose: () => void;
+  currentUser: User | null;
+  authReady: boolean;
 }
 
 const TABS: Array<{ id: StudioTab; label: string; page: PageId }> = [
@@ -84,12 +101,21 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
   onResetAll,
   onPreviewPage,
   onClose,
+  currentUser,
+  authReady,
 }) => {
   const [draft, setDraft] = useState<AnniversaryConfig>(config);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [errorFeedback, setErrorFeedback] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [publishedShareId, setPublishedShareId] = useState<string | null>(() =>
+    getSavedPublishedShareId()
+  );
+  const [isPublishingLink, setIsPublishingLink] = useState(false);
+  const [publishProgress, setPublishProgress] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
 
   const wasOpenRef = React.useRef(isOpen);
 
@@ -250,6 +276,77 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
       setTimeout(() => setSaveFeedback(null), 3500);
     } catch {
       setErrorFeedback('Could not read that bundle file. Make sure it is a valid keepsake-bundle.json.');
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    try {
+      setIsSigningIn(true);
+      setErrorFeedback(null);
+      await signInWithPopup(auth, googleProvider);
+      setSaveFeedback('Signed in! Now click Create WhatsApp Link.');
+      setTimeout(() => setSaveFeedback(null), 3000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.includes('popup-closed-by-user')) {
+        setErrorFeedback('Could not complete Google sign-in. Please allow popups and try again.');
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handlePublishWhatsAppLink = async (forceNewId = false) => {
+    if (!currentUser) {
+      await handleGoogleSignIn();
+      return;
+    }
+
+    try {
+      setIsPublishingLink(true);
+      setErrorFeedback(null);
+      setPublishProgress('Saving your text changes...');
+      await onSaveConfig(draft);
+
+      const { shareId } = await publishSurpriseToCloud({
+        config: draft,
+        ownerId: currentUser.uid,
+        existingShareId: forceNewId ? null : publishedShareId,
+        onProgress: (stepText) => setPublishProgress(stepText),
+      });
+
+      setPublishedShareId(shareId);
+      setSaveFeedback('Your shareable WhatsApp surprise link is ready!');
+      setTimeout(() => setSaveFeedback(null), 4000);
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message && !err.message.startsWith('{')
+          ? err.message
+          : 'Could not publish your surprise link. Please check your connection and try again.';
+      setErrorFeedback(message);
+    } finally {
+      setIsPublishingLink(false);
+      setPublishProgress(null);
+    }
+  };
+
+  const shareUrl =
+    publishedShareId && typeof window !== 'undefined'
+      ? buildShareUrl(window.location.origin, window.location.pathname, publishedShareId)
+      : null;
+
+  const whatsappUrl = shareUrl
+    ? buildWhatsAppShareUrl(shareUrl, draft.partnerOneName, draft.partnerTwoName)
+    : null;
+
+  const handleCopyShareUrl = async () => {
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      setErrorFeedback('Could not copy automatically — please select and copy the link.');
     }
   };
 
@@ -773,24 +870,40 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
             </div>
           )}
 
-          {/* TAB 6: SAVE & SHARE AS DEFAULT */}
+          {/* TAB 6: SAVE & SHARE VIA WHATSAPP OR DEFAULT BUNDLE */}
           {activeTab === 'publish' && (
             <div className="space-y-5">
-              <div className="p-5 rounded-2xl border border-[#EAD5CC] bg-[#FFFDF9] space-y-4">
-                <div className="space-y-1">
-                  <h3 className="font-serif text-lg font-bold text-[#4B2E26]">
-                    Make Your Inputs the Site Default
-                  </h3>
-                  <p className="text-xs sm:text-sm text-[#7C584E] leading-relaxed">
-                    Browser uploads save locally on this device. Export one bundle
-                    file containing your written letters, names, captions, photos,
-                    and song so every visitor on Vercel or GitHub Pages sees them
-                    automatically.
-                  </p>
+              {/* Primary Card: Instant Cloud Shareable WhatsApp Link */}
+              <div
+                data-testid="whatsapp-share-card"
+                className="p-5 rounded-2xl border-2 border-[#ECCFD8] bg-gradient-to-br from-[#FFF9FB] to-[#FFFDF9] space-y-4 shadow-xs"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <h3 className="font-serif text-lg font-bold text-[#4B2E26]">
+                      Send Surprise Link on WhatsApp
+                    </h3>
+                    <p className="text-xs sm:text-sm text-[#7C584E] leading-relaxed">
+                      Save your photos, written letters, and song to a private link.
+                      When she taps it in WhatsApp, she sees your complete surprise
+                      website right away.
+                    </p>
+                  </div>
+
+                  {currentUser && (
+                    <button
+                      type="button"
+                      onClick={() => void signOut(auth)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E6CFC5] bg-white text-[11px] font-medium text-[#7C584E] hover:text-[#4B2E26] shrink-0 cursor-pointer"
+                    >
+                      <LogOut className="w-3 h-3" />
+                      <span>Sign Out</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Summary of Current Inputs */}
-                <div className="grid grid-cols-2 gap-2.5 text-xs text-[#5C3A31] bg-[#FFF7F1] p-3.5 rounded-xl border border-[#EFE0D8]">
+                <div className="grid grid-cols-2 gap-2.5 text-xs text-[#5C3A31] bg-white/80 p-3.5 rounded-xl border border-[#EFE0D8]">
                   <div>
                     Love Letter:{' '}
                     <strong className="text-[#4B2E26]">
@@ -825,13 +938,157 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
                   </div>
                 </div>
 
+                {!authReady ? (
+                  <p className="text-xs text-[#8C685D]">Checking account status...</p>
+                ) : !currentUser ? (
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignIn}
+                      disabled={isSigningIn}
+                      data-testid="google-signin-btn"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#E65C7B] text-white text-sm font-semibold shadow-sm hover:bg-[#D64969] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                    >
+                      <Link2 className="w-4 h-4" />
+                      <span>
+                        {isSigningIn
+                          ? 'Opening Google Sign-In...'
+                          : 'Sign in with Google to Create Link'}
+                      </span>
+                    </button>
+                    <p className="text-xs text-[#8C685D]">
+                      Sign in once so only you can update your surprise link later. Your
+                      partner does not need to sign in when opening the WhatsApp link.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => void handlePublishWhatsAppLink(false)}
+                        disabled={isPublishingLink}
+                        data-testid="publish-whatsapp-link-btn"
+                        className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#E65C7B] text-white text-sm font-semibold shadow-sm hover:bg-[#D64969] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      >
+                        <Link2 className="w-4 h-4" />
+                        <span>
+                          {isPublishingLink
+                            ? 'Creating Link...'
+                            : publishedShareId
+                              ? 'Update Surprise Link'
+                              : 'Create WhatsApp Link'}
+                        </span>
+                      </button>
+
+                      {publishedShareId && !isPublishingLink && (
+                        <button
+                          type="button"
+                          onClick={() => void handlePublishWhatsAppLink(true)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#DFC7BD] bg-white text-xs sm:text-sm font-medium text-[#5C3A31] hover:bg-[#FFF4EE] cursor-pointer whitespace-nowrap"
+                        >
+                          <span>Create New Link</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {publishProgress && (
+                      <p
+                        role="status"
+                        className="text-xs font-medium text-[#B43F61]"
+                      >
+                        {publishProgress}
+                      </p>
+                    )}
+
+                    {shareUrl && whatsappUrl && (
+                      <div
+                        data-testid="ready-share-link-box"
+                        className="p-3.5 rounded-xl bg-white border border-[#E6CFC5] space-y-3"
+                      >
+                        <div className="space-y-1">
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-[#8C685D] block">
+                            Your Shareable Surprise Link
+                          </span>
+                          <input
+                            type="text"
+                            readOnly
+                            value={shareUrl}
+                            onFocus={(e) => e.currentTarget.select()}
+                            aria-label="Shareable WhatsApp surprise link"
+                            className="w-full px-3 py-2 rounded-lg border border-[#EFE0D8] bg-[#FFFDF9] text-xs text-[#4B2E26] font-mono select-all"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <a
+                            href={whatsappUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-testid="send-whatsapp-btn"
+                            className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#1F8A55] text-white text-sm font-semibold shadow-sm hover:bg-[#197246] whitespace-nowrap"
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                            <span>Send on WhatsApp</span>
+                          </a>
+
+                          <button
+                            type="button"
+                            onClick={handleCopyShareUrl}
+                            data-testid="copy-share-link-btn"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#DFC7BD] bg-white text-sm font-semibold text-[#4B2E26] hover:bg-[#FFF4EE] cursor-pointer whitespace-nowrap"
+                          >
+                            {copiedLink ? (
+                              <>
+                                <Check className="w-4 h-4 text-[#1F8A55]" />
+                                <span>Copied!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-4 h-4" />
+                                <span>Copy Link</span>
+                              </>
+                            )}
+                          </button>
+
+                          <a
+                            href={shareUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-medium text-[#7C584E] hover:text-[#4B2E26] hover:bg-[#FFF4EE] whitespace-nowrap"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Preview Link</span>
+                          </a>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Secondary Card: Export / Import File Backup */}
+              <div className="p-5 rounded-2xl border border-[#EAD5CC] bg-[#FFFDF9] space-y-4">
+                <div className="space-y-1">
+                  <h3 className="font-serif text-base font-bold text-[#4B2E26]">
+                    Backup or Site Default File (Optional)
+                  </h3>
+                  <p className="text-xs text-[#7C584E] leading-relaxed">
+                    Download a portable backup file or commit{' '}
+                    <code className="px-1 py-0.5 rounded bg-[#FCE8EF] text-[#4B2E26]">
+                      public/keepsake-bundle.json
+                    </code>{' '}
+                    to make your inputs the default homepage on Vercel or GitHub.
+                  </p>
+                </div>
+
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={handleExportDefaultBundle}
                     disabled={isExporting}
                     data-testid="export-bundle-btn"
-                    className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#E65C7B] text-white text-sm font-semibold shadow-sm hover:bg-[#D64969] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-[#DFC7BD] bg-white text-sm font-semibold text-[#4B2E26] hover:bg-[#FFF4EE] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-4 h-4" />
                     <span>
@@ -853,29 +1110,6 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
                     />
                   </label>
                 </div>
-
-                <ol className="text-xs text-[#6B463C] space-y-1.5 list-decimal list-inside pt-1">
-                  <li>
-                    Click <strong>Download Default Bundle</strong> to save{' '}
-                    <code className="px-1.5 py-0.5 rounded bg-[#FCE8EF] text-[#4B2E26]">
-                      keepsake-bundle.json
-                    </code>
-                    .
-                  </li>
-                  <li>
-                    Upload that file into the{' '}
-                    <code className="px-1.5 py-0.5 rounded bg-[#FCE8EF] text-[#4B2E26]">
-                      public/
-                    </code>{' '}
-                    folder of your GitHub repository (
-                    <code className="text-[#4B2E26]">public/keepsake-bundle.json</code>
-                    ).
-                  </li>
-                  <li>
-                    Vercel (or GitHub Pages) automatically redeploys with all your
-                    photos, song, and letters built in for everyone.
-                  </li>
-                </ol>
               </div>
             </div>
           )}
