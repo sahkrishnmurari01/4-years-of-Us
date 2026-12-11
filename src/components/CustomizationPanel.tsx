@@ -1,15 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Download,
   Eye,
-  Heart,
+  FileUp,
   ImagePlus,
   Music,
   Pause,
   Play,
   RotateCcw,
   Save,
-  Sparkles,
   Trash2,
   Upload,
   X,
@@ -26,6 +26,14 @@ import {
   isValidAudioFile,
   isValidImageFile,
 } from '../utils/anniversaryState';
+import {
+  exportCurrentKeepsakeBundle,
+} from '../utils/indexedDbStorage';
+import {
+  type KeepsakeBundle,
+  formatByteSize,
+  parseKeepsakeBundle,
+} from '../utils/keepsakeBundle';
 
 interface CustomizationPanelProps {
   isOpen: boolean;
@@ -42,7 +50,8 @@ interface CustomizationPanelProps {
   onRemoveFinalImage: () => Promise<void>;
   onUploadMusic: (file: File) => Promise<void>;
   onRemoveMusic: () => Promise<void>;
-  onResetAll: () => Promise<void>;
+  onImportBundle: (bundle: KeepsakeBundle) => Promise<AnniversaryConfig>;
+  onResetAll: () => Promise<AnniversaryConfig>;
   onPreviewPage: (page: PageId) => void;
   onClose: () => void;
 }
@@ -53,6 +62,7 @@ const TABS: Array<{ id: StudioTab; label: string; page: PageId }> = [
   { id: 'memories', label: '3. Photos (10)', page: 3 },
   { id: 'music', label: 'Music', page: 1 },
   { id: 'final', label: '4. Final Page', page: 4 },
+  { id: 'publish', label: 'Save & Share', page: 1 },
 ];
 
 export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
@@ -70,6 +80,7 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
   onRemoveFinalImage,
   onUploadMusic,
   onRemoveMusic,
+  onImportBundle,
   onResetAll,
   onPreviewPage,
   onClose,
@@ -78,32 +89,30 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [errorFeedback, setErrorFeedback] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
-  // Sync draft when panel opens or media flags change externally
+  const wasOpenRef = React.useRef(isOpen);
+
+  // Sync draft when panel opens, is closed, or media flags change externally
   useEffect(() => {
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+
+    if (!isOpen || justOpened) {
+      setDraft(config);
+      return;
+    }
+
     setDraft((prev) => ({
-      ...config,
-      partnerOneName: isOpen ? prev.partnerOneName : config.partnerOneName,
-      partnerTwoName: isOpen ? prev.partnerTwoName : config.partnerTwoName,
-      welcomeSubtitle: isOpen ? prev.welcomeSubtitle : config.welcomeSubtitle,
-      welcomeTapHint: isOpen ? prev.welcomeTapHint : config.welcomeTapHint,
-      togetherDaysLabel: isOpen ? prev.togetherDaysLabel : config.togetherDaysLabel,
-      loveLetterTitle: isOpen ? prev.loveLetterTitle : config.loveLetterTitle,
-      loveLetterBody: isOpen ? prev.loveLetterBody : config.loveLetterBody,
-      memoriesTitle: isOpen ? prev.memoriesTitle : config.memoriesTitle,
-      memoriesSubtitle: isOpen ? prev.memoriesSubtitle : config.memoriesSubtitle,
-      finalTitle: isOpen ? prev.finalTitle : config.finalTitle,
-      finalMessage: isOpen ? prev.finalMessage : config.finalMessage,
-      finalClosingLine: isOpen ? prev.finalClosingLine : config.finalClosingLine,
+      ...prev,
       hasFinalImage: config.hasFinalImage,
       finalImageFileName: config.finalImageFileName,
       hasMusic: config.hasMusic,
-      musicTitle: isOpen && prev.musicTitle ? prev.musicTitle : config.musicTitle,
+      musicTitle: prev.musicTitle || config.musicTitle,
       photos: config.photos.map((slot, idx) => ({
         ...slot,
-        caption: isOpen && prev.photos[idx] ? prev.photos[idx].caption : slot.caption,
-        frameStyle:
-          isOpen && prev.photos[idx] ? prev.photos[idx].frameStyle : slot.frameStyle,
+        caption: prev.photos[idx] ? prev.photos[idx].caption : slot.caption,
+        frameStyle: prev.photos[idx] ? prev.photos[idx].frameStyle : slot.frameStyle,
       })),
     }));
   }, [config, isOpen]);
@@ -194,6 +203,54 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
         idx === index ? { ...slot, ...patch } : slot
       ),
     }));
+  };
+
+  const handleExportDefaultBundle = async () => {
+    try {
+      setIsExporting(true);
+      setErrorFeedback(null);
+      await onSaveConfig(draft);
+      const { jsonBlob, byteSize } = await exportCurrentKeepsakeBundle(draft);
+      const downloadUrl = URL.createObjectURL(jsonBlob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = 'keepsake-bundle.json';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 2000);
+      setSaveFeedback(
+        `Exported keepsake-bundle.json (${formatByteSize(byteSize)}) with all photos, song, and letters.`
+      );
+    } catch {
+      setErrorFeedback('Could not export keepsake bundle. Please try again.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleImportBundleFile = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    try {
+      setErrorFeedback(null);
+      const text = await file.text();
+      const parsed = parseKeepsakeBundle(JSON.parse(text));
+      if (!parsed) {
+        setErrorFeedback('Invalid keepsake-bundle.json file.');
+        return;
+      }
+      const importedConfig = await onImportBundle(parsed);
+      setDraft(importedConfig);
+      setSaveFeedback('Keepsake bundle restored into this browser!');
+      setTimeout(() => setSaveFeedback(null), 3500);
+    } catch {
+      setErrorFeedback('Could not read that bundle file. Make sure it is a valid keepsake-bundle.json.');
+    }
   };
 
   const uploadedCount = countUploadedPhotos(config.photos);
@@ -715,6 +772,113 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
               </label>
             </div>
           )}
+
+          {/* TAB 6: SAVE & SHARE AS DEFAULT */}
+          {activeTab === 'publish' && (
+            <div className="space-y-5">
+              <div className="p-5 rounded-2xl border border-[#EAD5CC] bg-[#FFFDF9] space-y-4">
+                <div className="space-y-1">
+                  <h3 className="font-serif text-lg font-bold text-[#4B2E26]">
+                    Make Your Inputs the Site Default
+                  </h3>
+                  <p className="text-xs sm:text-sm text-[#7C584E] leading-relaxed">
+                    Browser uploads save locally on this device. Export one bundle
+                    file containing your written letters, names, captions, photos,
+                    and song so every visitor on Vercel or GitHub Pages sees them
+                    automatically.
+                  </p>
+                </div>
+
+                {/* Summary of Current Inputs */}
+                <div className="grid grid-cols-2 gap-2.5 text-xs text-[#5C3A31] bg-[#FFF7F1] p-3.5 rounded-xl border border-[#EFE0D8]">
+                  <div>
+                    Love Letter:{' '}
+                    <strong className="text-[#4B2E26]">
+                      {draft.loveLetterBody.trim() ? 'Written' : 'Empty'}
+                    </strong>
+                  </div>
+                  <div>
+                    Final Message:{' '}
+                    <strong className="text-[#4B2E26]">
+                      {draft.finalMessage.trim() ? 'Written' : 'Empty'}
+                    </strong>
+                  </div>
+                  <div>
+                    Gallery Photos:{' '}
+                    <strong className="text-[#4B2E26] tabular-nums">
+                      {uploadedCount} / 10
+                    </strong>
+                  </div>
+                  <div>
+                    Final Photo:{' '}
+                    <strong className="text-[#4B2E26]">
+                      {mediaUrls.finalImageUrl ? 'Added' : 'Not added'}
+                    </strong>
+                  </div>
+                  <div className="col-span-2">
+                    Background Song:{' '}
+                    <strong className="text-[#4B2E26]">
+                      {mediaUrls.musicUrl
+                        ? draft.musicTitle || 'Added'
+                        : 'Not added'}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleExportDefaultBundle}
+                    disabled={isExporting}
+                    data-testid="export-bundle-btn"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#E65C7B] text-white text-sm font-semibold shadow-sm hover:bg-[#D64969] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>
+                      {isExporting
+                        ? 'Bundling Media...'
+                        : 'Download Default Bundle'}
+                    </span>
+                  </button>
+
+                  <label className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-[#DFC7BD] bg-white text-sm font-semibold text-[#4B2E26] hover:bg-[#FFF4EE] cursor-pointer whitespace-nowrap">
+                    <FileUp className="w-4 h-4" />
+                    <span>Import Bundle (.json)</span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      aria-label="Import keepsake bundle JSON file"
+                      onChange={handleImportBundleFile}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                <ol className="text-xs text-[#6B463C] space-y-1.5 list-decimal list-inside pt-1">
+                  <li>
+                    Click <strong>Download Default Bundle</strong> to save{' '}
+                    <code className="px-1.5 py-0.5 rounded bg-[#FCE8EF] text-[#4B2E26]">
+                      keepsake-bundle.json
+                    </code>
+                    .
+                  </li>
+                  <li>
+                    Upload that file into the{' '}
+                    <code className="px-1.5 py-0.5 rounded bg-[#FCE8EF] text-[#4B2E26]">
+                      public/
+                    </code>{' '}
+                    folder of your GitHub repository (
+                    <code className="text-[#4B2E26]">public/keepsake-bundle.json</code>
+                    ).
+                  </li>
+                  <li>
+                    Vercel (or GitHub Pages) automatically redeploys with all your
+                    photos, song, and letters built in for everyone.
+                  </li>
+                </ol>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Sticky Bottom Action Bar */}
@@ -734,7 +898,8 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
                 <button
                   type="button"
                   onClick={async () => {
-                    await onResetAll();
+                    const freshConfig = await onResetAll();
+                    setDraft(freshConfig);
                     setConfirmReset(false);
                     setSaveFeedback('Reset to defaults.');
                   }}

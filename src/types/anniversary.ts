@@ -36,4 +36,10 @@ export interface MediaAssetUrls {
   musicUrl: string | null;
 }
 
-export type StudioTab = 'welcome' | 'letter' | 'memories' | 'music' | 'final';
+export type StudioTab =
+  | 'welcome'
+  | 'letter'
+  | 'memories'
+  | 'music'
+  | 'final'
+  | 'publish';

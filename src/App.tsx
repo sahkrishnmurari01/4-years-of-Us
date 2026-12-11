@@ -14,10 +14,12 @@ import {
 import {
   clearAllAnniversaryStorage,
   deleteMediaBlobFromStorage,
+  importKeepsakeBundleToStorage,
   loadAnniversaryStorage,
   saveConfigToStorage,
   saveMediaBlobToStorage,
 } from './utils/indexedDbStorage';
+import type { KeepsakeBundle } from './utils/keepsakeBundle';
 import {
   HEART_TRANSITION_LOCK_MS,
   canTriggerHeartTransition,
@@ -350,24 +352,51 @@ export default function App() {
     });
   };
 
-  const handleResetAll = async () => {
+  const revokeCurrentObjectUrls = (urls: MediaAssetUrls) => {
+    urls.photoUrls.forEach((u) => {
+      if (u && u.startsWith('blob:')) URL.revokeObjectURL(u);
+    });
+    if (urls.finalImageUrl && urls.finalImageUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(urls.finalImageUrl);
+    }
+    if (urls.musicUrl && urls.musicUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(urls.musicUrl);
+    }
+  };
+
+  const handleImportBundle = async (
+    bundle: KeepsakeBundle
+  ): Promise<AnniversaryConfig> => {
     if (audioRef.current) {
       audioRef.current.pause();
     }
+    userPausedRef.current = false;
     setIsPlaying(false);
-    await clearAllAnniversaryStorage();
-    mediaUrls.photoUrls.forEach((u) => {
-      if (u) URL.revokeObjectURL(u);
-    });
-    if (mediaUrls.finalImageUrl) URL.revokeObjectURL(mediaUrls.finalImageUrl);
-    if (mediaUrls.musicUrl) URL.revokeObjectURL(mediaUrls.musicUrl);
+    setPlaybackBlocked(false);
+    revokeCurrentObjectUrls(mediaUrls);
 
-    setConfig(createDefaultConfig());
-    setMediaUrls({
-      photoUrls: Array.from({ length: GALLERY_SLOT_COUNT }, () => null),
-      finalImageUrl: null,
-      musicUrl: null,
-    });
+    const { config: importedConfig, mediaUrls: importedUrls } =
+      await importKeepsakeBundleToStorage(bundle);
+    setConfig(importedConfig);
+    setMediaUrls(importedUrls);
+    return importedConfig;
+  };
+
+  const handleResetAll = async (): Promise<AnniversaryConfig> => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    userPausedRef.current = false;
+    setIsPlaying(false);
+    setPlaybackBlocked(false);
+    await clearAllAnniversaryStorage();
+    revokeCurrentObjectUrls(mediaUrls);
+
+    const { config: freshConfig, mediaUrls: freshUrls } =
+      await loadAnniversaryStorage();
+    setConfig(freshConfig);
+    setMediaUrls(freshUrls);
+    return freshConfig;
   };
 
   const openStudioToTab = (tab: StudioTab) => {
@@ -561,6 +590,7 @@ export default function App() {
         onRemoveFinalImage={handleRemoveFinalImage}
         onUploadMusic={handleUploadMusic}
         onRemoveMusic={handleRemoveMusic}
+        onImportBundle={handleImportBundle}
         onResetAll={handleResetAll}
         onPreviewPage={handleNavigatePage}
         onClose={() => setStudioOpen(false)}

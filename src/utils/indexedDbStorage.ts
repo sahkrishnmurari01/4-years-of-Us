@@ -4,6 +4,13 @@ import {
   createDefaultConfig,
   normalizeAnniversaryConfig,
 } from './anniversaryState';
+import {
+  type BundledMediaItem,
+  type KeepsakeBundle,
+  dataUrlToBlob,
+  mergeBundleAndLocalConfig,
+  parseKeepsakeBundle,
+} from './keepsakeBundle';
 
 const DB_NAME = 'four_years_anniversary_db';
 const DB_VERSION = 1;
@@ -72,6 +79,35 @@ function readAllMedia(db: IDBDatabase): Promise<StoredMediaRecord[]> {
     req.onsuccess = () => resolve((req.result as StoredMediaRecord[]) ?? []);
     req.onerror = () => reject(req.error ?? new Error('IndexedDB media read failed.'));
   });
+}
+
+async function fetchBundledDefaults(): Promise<KeepsakeBundle | null> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return null;
+  }
+  try {
+    const response = await fetch('./keepsake-bundle.json', { cache: 'no-cache' });
+    if (!response.ok) return null;
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('json') && !contentType.includes('text/plain')) {
+      // Static hosts sometimes return index.html (200 OK) on missing routes
+      const text = await response.text();
+      if (!text.trim().startsWith('{')) return null;
+      return parseKeepsakeBundle(JSON.parse(text));
+    }
+    return parseKeepsakeBundle(await response.json());
+  } catch {
+    return null;
+  }
+}
+
+function resolveBundledMediaUrl(item: BundledMediaItem | null | undefined): string | null {
+  if (!item) return null;
+  if (item.dataUrl.startsWith('data:')) {
+    const blob = dataUrlToBlob(item.dataUrl);
+    return blob ? URL.createObjectURL(blob) : null;
+  }
+  return item.dataUrl;
 }
 
 export async function saveConfigToStorage(config: AnniversaryConfig): Promise<void> {
@@ -148,17 +184,13 @@ export async function loadAnniversaryStorage(): Promise<{
   config: AnniversaryConfig;
   mediaUrls: MediaAssetUrls;
 }> {
-  const emptyMediaUrls: MediaAssetUrls = {
-    photoUrls: Array.from({ length: GALLERY_SLOT_COUNT }, () => null),
-    finalImageUrl: null,
-    musicUrl: null,
-  };
+  const bundled = await fetchBundledDefaults();
 
-  let fallbackConfig = createDefaultConfig();
+  let localFallbackConfig: Partial<AnniversaryConfig> | null = null;
   try {
     const rawMirror = localStorage.getItem(LOCAL_CONFIG_MIRROR_KEY);
     if (rawMirror) {
-      fallbackConfig = normalizeAnniversaryConfig(JSON.parse(rawMirror));
+      localFallbackConfig = JSON.parse(rawMirror) as Partial<AnniversaryConfig>;
     }
   } catch {
     // Ignore corrupt localStorage mirror.
@@ -172,9 +204,8 @@ export async function loadAnniversaryStorage(): Promise<{
     ]);
     db.close();
 
-    const config = storedConfig
-      ? normalizeAnniversaryConfig(storedConfig)
-      : fallbackConfig;
+    const localConfig = storedConfig ?? localFallbackConfig;
+    const config = mergeBundleAndLocalConfig(bundled?.config ?? null, localConfig);
 
     const mediaMap = new Map<string, StoredMediaRecord>();
     for (const record of mediaRecords) {
@@ -185,25 +216,48 @@ export async function loadAnniversaryStorage(): Promise<{
 
     const photoUrls = config.photos.map((slot, idx) => {
       const rec = mediaMap.get(`photo-${idx}`);
-      if (!rec) return null;
-      slot.hasMedia = true;
-      slot.fileName = rec.fileName;
-      return URL.createObjectURL(rec.blob);
+      if (rec) {
+        slot.hasMedia = true;
+        slot.fileName = rec.fileName;
+        return URL.createObjectURL(rec.blob);
+      }
+      const bundledPhoto = bundled?.media.photos[idx];
+      const bundledUrl = resolveBundledMediaUrl(bundledPhoto);
+      if (bundledUrl && bundledPhoto) {
+        slot.hasMedia = true;
+        slot.fileName = bundledPhoto.fileName;
+        return bundledUrl;
+      }
+      return null;
     });
 
     const finalRec = mediaMap.get('final-image');
-    const finalImageUrl = finalRec ? URL.createObjectURL(finalRec.blob) : null;
+    let finalImageUrl = finalRec ? URL.createObjectURL(finalRec.blob) : null;
     if (finalRec) {
       config.hasFinalImage = true;
       config.finalImageFileName = finalRec.fileName;
+    } else if (bundled?.media.finalImage) {
+      finalImageUrl = resolveBundledMediaUrl(bundled.media.finalImage);
+      if (finalImageUrl) {
+        config.hasFinalImage = true;
+        config.finalImageFileName = bundled.media.finalImage.fileName;
+      }
     }
 
     const musicRec = mediaMap.get('bg-music');
-    const musicUrl = musicRec ? URL.createObjectURL(musicRec.blob) : null;
+    let musicUrl = musicRec ? URL.createObjectURL(musicRec.blob) : null;
     if (musicRec) {
       config.hasMusic = true;
       if (!config.musicTitle) {
         config.musicTitle = musicRec.fileName;
+      }
+    } else if (bundled?.media.music) {
+      musicUrl = resolveBundledMediaUrl(bundled.media.music);
+      if (musicUrl) {
+        config.hasMusic = true;
+        if (!config.musicTitle) {
+          config.musicTitle = bundled.media.music.fileName;
+        }
       }
     }
 
@@ -216,12 +270,212 @@ export async function loadAnniversaryStorage(): Promise<{
       },
     };
   } catch (err) {
-    console.warn('Falling back to default config (IndexedDB unavailable):', err);
+    console.warn('Falling back to default/bundled config (IndexedDB unavailable):', err);
+    const config = mergeBundleAndLocalConfig(bundled?.config ?? null, localFallbackConfig);
     return {
-      config: fallbackConfig,
-      mediaUrls: emptyMediaUrls,
+      config,
+      mediaUrls: {
+        photoUrls: Array.from({ length: GALLERY_SLOT_COUNT }, (_, idx) =>
+          resolveBundledMediaUrl(bundled?.media.photos[idx])
+        ),
+        finalImageUrl: resolveBundledMediaUrl(bundled?.media.finalImage),
+        musicUrl: resolveBundledMediaUrl(bundled?.media.music),
+      },
     };
   }
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to encode media.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function optimizeImageBlobForBundle(blob: Blob): Promise<Blob> {
+  if (
+    blob.size <= 900 * 1024 ||
+    blob.type === 'image/gif' ||
+    blob.type === 'image/svg+xml' ||
+    typeof document === 'undefined'
+  ) {
+    return blob;
+  }
+
+  try {
+    const imgUrl = URL.createObjectURL(blob);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode error'));
+      el.src = imgUrl;
+    });
+    URL.revokeObjectURL(imgUrl);
+
+    const maxDim = 1600;
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return blob;
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const compressed = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.88)
+    );
+    if (compressed && compressed.size < blob.size) {
+      return compressed;
+    }
+    return blob;
+  } catch {
+    return blob;
+  }
+}
+
+export async function exportCurrentKeepsakeBundle(
+  currentConfig: AnniversaryConfig
+): Promise<{ bundle: KeepsakeBundle; jsonBlob: Blob; byteSize: number }> {
+  const normalizedConfig = normalizeAnniversaryConfig(currentConfig);
+  const bundled = await fetchBundledDefaults();
+  const mediaMap = new Map<string, StoredMediaRecord>();
+
+  try {
+    const db = await openDatabase();
+    const records = await readAllMedia(db);
+    db.close();
+    for (const rec of records) {
+      if (rec && rec.blob) {
+        mediaMap.set(rec.id, rec);
+      }
+    }
+  } catch {
+    // Continue with bundled fallback if IndexedDB unavailable
+  }
+
+  const encodeImageRecord = async (
+    key: MediaStorageKey,
+    fallbackBundled: BundledMediaItem | null | undefined
+  ): Promise<BundledMediaItem | null> => {
+    const rec = mediaMap.get(key);
+    if (rec) {
+      const optimized = await optimizeImageBlobForBundle(rec.blob);
+      const dataUrl = await blobToDataUrl(optimized);
+      return {
+        dataUrl,
+        fileName: rec.fileName,
+        mimeType: optimized.type || rec.mimeType,
+      };
+    }
+    return fallbackBundled ?? null;
+  };
+
+  const photos = await Promise.all(
+    Array.from({ length: GALLERY_SLOT_COUNT }, (_, idx) =>
+      encodeImageRecord(`photo-${idx}`, bundled?.media.photos[idx])
+    )
+  );
+
+  const finalImage = await encodeImageRecord('final-image', bundled?.media.finalImage);
+
+  let music: BundledMediaItem | null = null;
+  const musicRec = mediaMap.get('bg-music');
+  if (musicRec) {
+    music = {
+      dataUrl: await blobToDataUrl(musicRec.blob),
+      fileName: musicRec.fileName,
+      mimeType: musicRec.mimeType,
+    };
+  } else if (bundled?.media.music) {
+    music = bundled.media.music;
+  }
+
+  const bundle: KeepsakeBundle = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    config: {
+      ...normalizedConfig,
+      photos: normalizedConfig.photos.map((slot, idx) => ({
+        ...slot,
+        hasMedia: Boolean(photos[idx]),
+        fileName: photos[idx]?.fileName,
+      })),
+      hasFinalImage: Boolean(finalImage),
+      finalImageFileName: finalImage?.fileName,
+      hasMusic: Boolean(music),
+    },
+    media: {
+      photos,
+      finalImage,
+      music,
+    },
+  };
+
+  const jsonText = JSON.stringify(bundle);
+  const jsonBlob = new Blob([jsonText], { type: 'application/json' });
+  return {
+    bundle,
+    jsonBlob,
+    byteSize: jsonBlob.size,
+  };
+}
+
+export async function importKeepsakeBundleToStorage(
+  bundle: KeepsakeBundle
+): Promise<{ config: AnniversaryConfig; mediaUrls: MediaAssetUrls }> {
+  await clearAllAnniversaryStorage();
+  await saveConfigToStorage(bundle.config);
+
+  const photoUrls: Array<string | null> = [];
+  for (let idx = 0; idx < GALLERY_SLOT_COUNT; idx++) {
+    const item = bundle.media.photos[idx];
+    if (item) {
+      const blob = item.dataUrl.startsWith('data:')
+        ? dataUrlToBlob(item.dataUrl)
+        : await fetch(item.dataUrl).then((r) => r.blob()).catch(() => null);
+      if (blob) {
+        photoUrls.push(await saveMediaBlobToStorage(`photo-${idx}`, blob, item.fileName));
+        continue;
+      }
+    }
+    photoUrls.push(null);
+  }
+
+  let finalImageUrl: string | null = null;
+  if (bundle.media.finalImage) {
+    const item = bundle.media.finalImage;
+    const blob = item.dataUrl.startsWith('data:')
+      ? dataUrlToBlob(item.dataUrl)
+      : await fetch(item.dataUrl).then((r) => r.blob()).catch(() => null);
+    if (blob) {
+      finalImageUrl = await saveMediaBlobToStorage('final-image', blob, item.fileName);
+    }
+  }
+
+  let musicUrl: string | null = null;
+  if (bundle.media.music) {
+    const item = bundle.media.music;
+    const blob = item.dataUrl.startsWith('data:')
+      ? dataUrlToBlob(item.dataUrl)
+      : await fetch(item.dataUrl).then((r) => r.blob()).catch(() => null);
+    if (blob) {
+      musicUrl = await saveMediaBlobToStorage('bg-music', blob, item.fileName);
+    }
+  }
+
+  return {
+    config: normalizeAnniversaryConfig(bundle.config),
+    mediaUrls: {
+      photoUrls,
+      finalImageUrl,
+      musicUrl,
+    },
+  };
 }
 
 export async function clearAllAnniversaryStorage(): Promise<void> {
@@ -247,3 +501,4 @@ export async function clearAllAnniversaryStorage(): Promise<void> {
     console.warn('Unable to clear IndexedDB:', err);
   }
 }
+
