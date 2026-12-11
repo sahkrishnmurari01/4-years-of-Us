@@ -1,0 +1,238 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  :root {
+    --bg-cream: #fff8f1;
+    --bg-peach: #ffeede;
+    --bg-blush: #fde7ee;
+    --ink-espresso: #4b2e26;
+    --ink-cocoa: #7c584e;
+    --accent-rose: #e65c7b;
+    --accent-rose-deep: #c94162;
+    --highlight-blush: #fad1df;
+    --highlight-lavender: #ead6f7;
+    --highlight-butter: #fceab8;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--bg-cream);
+    color: var(--ink-espresso);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--bg-cream);
+    color: var(--ink-espresso);
+    overflow-x: hidden;
+  }
+}
+
+/* Warm sunlit diagonal beams inspired by the reference illustration */
+.sunlit-canvas {
+  background:
+    linear-gradient(125deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 35%),
+    linear-gradient(125deg, rgba(255, 232, 214, 0.45) 45%, rgba(253, 224, 234, 0.55) 75%, rgba(255, 246, 229, 0.8) 100%),
+    radial-gradient(circle at 18% 15%, #fffdf8 0%, #fff4e8 48%, #fde8ee 100%);
+}
+
+/* Highlight ribbon with cute folded corner inspired by "Together" & "Widgets" */
+.highlight-ribbon {
+  position: relative;
+  display: inline-block;
+  padding: 0.08em 0.45em 0.12em 0.35em;
+  border-radius: 0.4rem;
+  z-index: 1;
+}
+
+.highlight-ribbon::before {
+  content: "";
+  position: absolute;
+  inset: 0.06em -0.04em 0.02em -0.04em;
+  background-color: var(--highlight-blush);
+  border-radius: 0.45rem;
+  z-index: -1;
+}
+
+.highlight-ribbon-lavender::before {
+  background-color: var(--highlight-lavender);
+}
+
+.highlight-ribbon-butter::before {
+  background-color: var(--highlight-butter);
+}
+
+.highlight-ribbon::after {
+  content: "";
+  position: absolute;
+  top: 0.06em;
+  right: -0.04em;
+  width: 0.42em;
+  height: 0.42em;
+  background: linear-gradient(225deg, #fff8f1 48%, rgba(214, 130, 158, 0.55) 52%);
+  border-bottom-left-radius: 0.15rem;
+  z-index: 0;
+}
+
+/* Stationery lined romantic paper */
+.letter-paper {
+  background-color: #fffcf7;
+  background-image:
+    radial-gradient(circle at top right, rgba(250, 209, 223, 0.25), transparent 55%),
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 35px,
+      rgba(181, 135, 122, 0.13) 35px,
+      rgba(181, 135, 122, 0.13) 36px
+    );
+  background-position: 0 0, 0 28px;
+}
+
+/* Smooth heartbeat animation (compositor-only transform + opacity) */
+@keyframes romantic-heartbeat {
+  0%, 100% {
+    transform: scale(1);
+  }
+  14% {
+    transform: scale(1.11);
+  }
+  28% {
+    transform: scale(1);
+  }
+  42% {
+    transform: scale(1.08);
+  }
+  70% {
+    transform: scale(1);
+  }
+}
+
+@keyframes gentle-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -14px, 0) rotate(4deg);
+  }
+}
+
+@keyframes float-up-fade {
+  0% {
+    transform: translate3d(0, 24px, 0) scale(0.85) rotate(-4deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.65;
+  }
+  80% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(12px, -90px, 0) scale(1.05) rotate(8deg);
+    opacity: 0;
+  }
+}
+
+@keyframes twinkle-soft {
+  0%, 100% {
+    transform: scale(0.88) rotate(0deg);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.12) rotate(10deg);
+    opacity: 0.9;
+  }
+}
+
+@keyframes eq-bar {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-heartbeat {
+  animation: romantic-heartbeat 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.animate-gentle-float {
+  animation: gentle-float 5.5s ease-in-out infinite;
+}
+
+.animate-twinkle {
+  animation: twinkle-soft 3.4s ease-in-out infinite;
+}
+
+.animate-float-up {
+  animation: float-up-fade 8s ease-in-out infinite;
+}
+
+.animate-eq-1 {
+  transform-origin: bottom;
+  animation: eq-bar 0.75s ease-in-out infinite;
+}
+
+.animate-eq-2 {
+  transform-origin: bottom;
+  animation: eq-bar 0.95s ease-in-out 0.15s infinite;
+}
+
+.animate-eq-3 {
+  transform-origin: bottom;
+  animation: eq-bar 0.68s ease-in-out 0.3s infinite;
+}
+
+@keyframes page-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes paper-unfold {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-page-enter {
+  animation: page-enter 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-paper-unfold {
+  animation: paper-unfold 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.06s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-heartbeat,
+  .animate-gentle-float,
+  .animate-twinkle,
+  .animate-float-up,
+  .animate-eq-1,
+  .animate-eq-2,
+  .animate-eq-3,
+  .animate-page-enter,
+  .animate-paper-unfold {
+    animation: none !important;
+  }
+}

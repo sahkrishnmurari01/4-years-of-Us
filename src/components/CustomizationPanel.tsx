@@ -1,0 +1,780 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Check,
+  Eye,
+  Heart,
+  ImagePlus,
+  Music,
+  Pause,
+  Play,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import type {
+  AnniversaryConfig,
+  MediaAssetUrls,
+  PageId,
+  PhotoFrameStyle,
+  StudioTab,
+} from '../types/anniversary';
+import {
+  countUploadedPhotos,
+  isValidAudioFile,
+  isValidImageFile,
+} from '../utils/anniversaryState';
+
+interface CustomizationPanelProps {
+  isOpen: boolean;
+  activeTab: StudioTab;
+  onTabChange: (tab: StudioTab) => void;
+  config: AnniversaryConfig;
+  mediaUrls: MediaAssetUrls;
+  isMusicPlaying: boolean;
+  onToggleMusicPreview: () => void;
+  onSaveConfig: (nextConfig: AnniversaryConfig) => Promise<void>;
+  onUploadPhoto: (index: number, file: File) => Promise<void>;
+  onRemovePhoto: (index: number) => Promise<void>;
+  onUploadFinalImage: (file: File) => Promise<void>;
+  onRemoveFinalImage: () => Promise<void>;
+  onUploadMusic: (file: File) => Promise<void>;
+  onRemoveMusic: () => Promise<void>;
+  onResetAll: () => Promise<void>;
+  onPreviewPage: (page: PageId) => void;
+  onClose: () => void;
+}
+
+const TABS: Array<{ id: StudioTab; label: string; page: PageId }> = [
+  { id: 'welcome', label: '1. Welcome', page: 1 },
+  { id: 'letter', label: '2. Letter', page: 2 },
+  { id: 'memories', label: '3. Photos (10)', page: 3 },
+  { id: 'music', label: 'Music', page: 1 },
+  { id: 'final', label: '4. Final Page', page: 4 },
+];
+
+export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
+  isOpen,
+  activeTab,
+  onTabChange,
+  config,
+  mediaUrls,
+  isMusicPlaying,
+  onToggleMusicPreview,
+  onSaveConfig,
+  onUploadPhoto,
+  onRemovePhoto,
+  onUploadFinalImage,
+  onRemoveFinalImage,
+  onUploadMusic,
+  onRemoveMusic,
+  onResetAll,
+  onPreviewPage,
+  onClose,
+}) => {
+  const [draft, setDraft] = useState<AnniversaryConfig>(config);
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [errorFeedback, setErrorFeedback] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  // Sync draft when panel opens or media flags change externally
+  useEffect(() => {
+    setDraft((prev) => ({
+      ...config,
+      partnerOneName: isOpen ? prev.partnerOneName : config.partnerOneName,
+      partnerTwoName: isOpen ? prev.partnerTwoName : config.partnerTwoName,
+      welcomeSubtitle: isOpen ? prev.welcomeSubtitle : config.welcomeSubtitle,
+      welcomeTapHint: isOpen ? prev.welcomeTapHint : config.welcomeTapHint,
+      togetherDaysLabel: isOpen ? prev.togetherDaysLabel : config.togetherDaysLabel,
+      loveLetterTitle: isOpen ? prev.loveLetterTitle : config.loveLetterTitle,
+      loveLetterBody: isOpen ? prev.loveLetterBody : config.loveLetterBody,
+      memoriesTitle: isOpen ? prev.memoriesTitle : config.memoriesTitle,
+      memoriesSubtitle: isOpen ? prev.memoriesSubtitle : config.memoriesSubtitle,
+      finalTitle: isOpen ? prev.finalTitle : config.finalTitle,
+      finalMessage: isOpen ? prev.finalMessage : config.finalMessage,
+      finalClosingLine: isOpen ? prev.finalClosingLine : config.finalClosingLine,
+      hasFinalImage: config.hasFinalImage,
+      finalImageFileName: config.finalImageFileName,
+      hasMusic: config.hasMusic,
+      musicTitle: isOpen && prev.musicTitle ? prev.musicTitle : config.musicTitle,
+      photos: config.photos.map((slot, idx) => ({
+        ...slot,
+        caption: isOpen && prev.photos[idx] ? prev.photos[idx].caption : slot.caption,
+        frameStyle:
+          isOpen && prev.photos[idx] ? prev.photos[idx].frameStyle : slot.frameStyle,
+      })),
+    }));
+  }, [config, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setConfirmReset(false);
+      setSaveFeedback(null);
+      setErrorFeedback(null);
+    }
+  }, [isOpen]);
+
+  if (!isOpen) {
+    return null;
+  }
+
+  const handleSave = async () => {
+    setErrorFeedback(null);
+    await onSaveConfig(draft);
+    setSaveFeedback('All changes saved to your browser!');
+    setTimeout(() => setSaveFeedback(null), 3000);
+  };
+
+  const handlePreview = async () => {
+    await onSaveConfig(draft);
+    const matchedTab = TABS.find((t) => t.id === activeTab);
+    onPreviewPage(matchedTab?.page ?? 1);
+    onClose();
+  };
+
+  const handlePhotoUploadInput = async (
+    index: number,
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!isValidImageFile(file)) {
+      setErrorFeedback('Please choose a valid image file (JPG, PNG, WebP, GIF).');
+      return;
+    }
+    setErrorFeedback(null);
+    await onUploadPhoto(index, file);
+    setSaveFeedback(`Photo ${index + 1} saved!`);
+    setTimeout(() => setSaveFeedback(null), 2500);
+  };
+
+  const handleFinalUploadInput = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!isValidImageFile(file)) {
+      setErrorFeedback('Please choose a valid image file (JPG, PNG, WebP, GIF).');
+      return;
+    }
+    setErrorFeedback(null);
+    await onUploadFinalImage(file);
+    setSaveFeedback('Final surprise photo saved!');
+    setTimeout(() => setSaveFeedback(null), 2500);
+  };
+
+  const handleMusicUploadInput = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!isValidAudioFile(file)) {
+      setErrorFeedback('Please choose a valid audio file (MP3, WAV, M4A, OGG).');
+      return;
+    }
+    setErrorFeedback(null);
+    await onUploadMusic(file);
+    setDraft((prev) => ({ ...prev, hasMusic: true, musicTitle: file.name }));
+    setSaveFeedback('Background music uploaded and saved!');
+    setTimeout(() => setSaveFeedback(null), 2500);
+  };
+
+  const updatePhotoSlot = (
+    index: number,
+    patch: Partial<{ caption: string; frameStyle: PhotoFrameStyle }>
+  ) => {
+    setDraft((prev) => ({
+      ...prev,
+      photos: prev.photos.map((slot, idx) =>
+        idx === index ? { ...slot, ...patch } : slot
+      ),
+    }));
+  };
+
+  const uploadedCount = countUploadedPhotos(config.photos);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Customization Studio"
+      data-testid="customization-panel"
+      className="fixed inset-0 z-50 flex justify-end bg-[#301B16]/50"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl h-full bg-[#FFFDF9] text-[#4B2E26] shadow-2xl border-l border-[#E8D2C6] flex flex-col overflow-hidden"
+      >
+        {/* Top Studio Header */}
+        <header className="px-5 sm:px-6 py-4 border-b border-[#EFE0D8] bg-[#FFF8F2] flex items-center justify-between gap-4 shrink-0">
+          <div>
+            <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#4B2E26]">
+              Surprise Customization Studio
+            </h2>
+            <p className="text-xs sm:text-sm text-[#7C584E]">
+              Personalize text, photos, and music. Everything saves locally in your
+              browser.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close customization panel"
+            className="h-10 w-10 rounded-xl border border-[#E6CFC5] bg-white text-[#5C3A31] hover:bg-[#FCE8EF] flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </header>
+
+        {/* Tab Bar */}
+        <nav
+          aria-label="Customization sections"
+          className="px-4 sm:px-6 py-2.5 border-b border-[#EFE0D8] bg-white flex items-center gap-1.5 overflow-x-auto shrink-0"
+        >
+          {TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onTabChange(tab.id)}
+                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#FAD1DF] text-[#4B2E26] shadow-xs'
+                    : 'text-[#7C584E] hover:bg-[#FFF4EE] hover:text-[#4B2E26]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Feedback Banner */}
+        {(saveFeedback || errorFeedback) && (
+          <div
+            role="status"
+            className={`px-5 py-2.5 text-xs sm:text-sm font-medium flex items-center gap-2 shrink-0 ${
+              errorFeedback
+                ? 'bg-[#FDE2E6] text-[#9E2A43]'
+                : 'bg-[#EAF7EE] text-[#24663B]'
+            }`}
+          >
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{errorFeedback || saveFeedback}</span>
+          </div>
+        )}
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-6 space-y-6">
+          {/* TAB 1: WELCOME */}
+          {activeTab === 'welcome' && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-semibold text-[#6B463C]">
+                    First Name
+                  </span>
+                  <input
+                    type="text"
+                    value={draft.partnerOneName}
+                    onChange={(e) =>
+                      setDraft({ ...draft, partnerOneName: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26] focus:outline-none focus:ring-2 focus:ring-[#E65C7B]/40"
+                    placeholder="AVANTIKA"
+                  />
+                </label>
+
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-semibold text-[#6B463C]">
+                    Second Name
+                  </span>
+                  <input
+                    type="text"
+                    value={draft.partnerTwoName}
+                    onChange={(e) =>
+                      setDraft({ ...draft, partnerTwoName: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26] focus:outline-none focus:ring-2 focus:ring-[#E65C7B]/40"
+                    placeholder="GUNJAN"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-[#6B463C]">
+                  Romantic Subtitle
+                </span>
+                <input
+                  type="text"
+                  value={draft.welcomeSubtitle}
+                  onChange={(e) =>
+                    setDraft({ ...draft, welcomeSubtitle: e.target.value })
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26] focus:outline-none focus:ring-2 focus:ring-[#E65C7B]/40"
+                  placeholder="Four Years, Countless Memories, One Forever."
+                />
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-[#6B463C]">
+                  Tap Prompt Below Heart
+                </span>
+                <input
+                  type="text"
+                  value={draft.welcomeTapHint}
+                  onChange={(e) =>
+                    setDraft({ ...draft, welcomeTapHint: e.target.value })
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26] focus:outline-none focus:ring-2 focus:ring-[#E65C7B]/40"
+                  placeholder="Tap the heart to begin our story ❤️"
+                />
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-[#6B463C]">
+                  Top Keepsake Plaque Text (leave blank to hide)
+                </span>
+                <input
+                  type="text"
+                  value={draft.togetherDaysLabel}
+                  onChange={(e) =>
+                    setDraft({ ...draft, togetherDaysLabel: e.target.value })
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26] focus:outline-none focus:ring-2 focus:ring-[#E65C7B]/40"
+                  placeholder="Together for 4 Years · 1,461 Days"
+                />
+              </label>
+            </div>
+          )}
+
+          {/* TAB 2: LOVE LETTER */}
+          {activeTab === 'letter' && (
+            <div className="space-y-5">
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-[#6B463C]">
+                  Letter Heading
+                </span>
+                <input
+                  type="text"
+                  value={draft.loveLetterTitle}
+                  onChange={(e) =>
+                    setDraft({ ...draft, loveLetterTitle: e.target.value })
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26] focus:outline-none focus:ring-2 focus:ring-[#E65C7B]/40"
+                  placeholder="A Letter From My Heart"
+                />
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-[#6B463C]">
+                  Your Personal Love Letter (paragraphs &amp; line breaks preserved)
+                </span>
+                <textarea
+                  rows={12}
+                  value={draft.loveLetterBody}
+                  onChange={(e) =>
+                    setDraft({ ...draft, loveLetterBody: e.target.value })
+                  }
+                  placeholder="Write your heartfelt letter here... Press Enter twice to start a new paragraph."
+                  className="w-full px-4 py-3 rounded-2xl border border-[#DFC7BD] bg-[#FFFDF9] font-serif text-base leading-relaxed text-[#4B2E26] focus:outline-none focus:ring-2 focus:ring-[#E65C7B]/40 resize-y"
+                />
+              </label>
+            </div>
+          )}
+
+          {/* TAB 3: 10 GALLERY MEMORIES */}
+          {activeTab === 'memories' && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-semibold text-[#6B463C]">
+                    Gallery Heading
+                  </span>
+                  <input
+                    type="text"
+                    value={draft.memoriesTitle}
+                    onChange={(e) =>
+                      setDraft({ ...draft, memoriesTitle: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26]"
+                  />
+                </label>
+
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-semibold text-[#6B463C]">
+                    Gallery Subtitle
+                  </span>
+                  <input
+                    type="text"
+                    value={draft.memoriesSubtitle}
+                    onChange={(e) =>
+                      setDraft({ ...draft, memoriesSubtitle: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26]"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between text-xs font-medium text-[#7C584E] pt-1">
+                <span>10 Memory Slots ({uploadedCount}/10 uploaded)</span>
+                <span>Original aspect ratio preserved</span>
+              </div>
+
+              <div className="space-y-4">
+                {draft.photos.slice(0, 10).map((slot, idx) => {
+                  const previewUrl = mediaUrls.photoUrls[idx];
+                  const num = String(idx + 1).padStart(2, '0');
+
+                  return (
+                    <div
+                      key={slot.index}
+                      className="p-4 rounded-2xl border border-[#EAD5CC] bg-[#FFFDF9] flex flex-col sm:flex-row gap-4 items-start"
+                    >
+                      {/* Thumbnail / Upload */}
+                      <div className="w-full sm:w-32 shrink-0 flex flex-col gap-2">
+                        <div className="h-28 w-full rounded-xl bg-[#FDF5EF] border border-[#E8D2C6] overflow-hidden flex items-center justify-center">
+                          {previewUrl ? (
+                            <img
+                              src={previewUrl}
+                              alt={`Memory ${num} preview`}
+                              className="w-full h-full object-contain"
+                            />
+                          ) : (
+                            <span className="text-xs font-semibold text-[#9D7B70]">
+                              Empty {num}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <label className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-[#FAD1DF]/70 hover:bg-[#FAD1DF] text-xs font-semibold text-[#4B2E26] cursor-pointer whitespace-nowrap">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>{previewUrl ? 'Replace' : 'Upload'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              aria-label={`Upload or replace memory ${num}`}
+                              onChange={(e) => handlePhotoUploadInput(idx, e)}
+                              className="sr-only"
+                            />
+                          </label>
+
+                          {previewUrl && (
+                            <button
+                              type="button"
+                              onClick={() => onRemovePhoto(idx)}
+                              aria-label={`Remove photo ${num}`}
+                              className="p-2 rounded-xl border border-[#E6CFC5] text-[#9E2A43] hover:bg-[#FDE2E6] cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Caption & Frame Style */}
+                      <div className="flex-1 w-full space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-[#4B2E26]">
+                            Memory {num}
+                          </span>
+                          <select
+                            aria-label={`Frame style for memory ${num}`}
+                            value={slot.frameStyle}
+                            onChange={(e) =>
+                              updatePhotoSlot(idx, {
+                                frameStyle: e.target.value as PhotoFrameStyle,
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-lg border border-[#DFC7BD] bg-white text-xs font-medium text-[#5C3A31]"
+                          >
+                            <option value="polaroid">Polaroid Frame</option>
+                            <option value="scrapbook">Scrapbook Tape</option>
+                            <option value="postcard">Romantic Card</option>
+                          </select>
+                        </div>
+
+                        <label className="block space-y-1">
+                          <span className="text-xs text-[#7C584E]">
+                            Caption (optional)
+                          </span>
+                          <input
+                            type="text"
+                            value={slot.caption}
+                            onChange={(e) =>
+                              updatePhotoSlot(idx, { caption: e.target.value })
+                            }
+                            placeholder={`Add a sweet caption for Memory ${num}...`}
+                            className="w-full px-3 py-2 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26] focus:outline-none focus:ring-2 focus:ring-[#E65C7B]/40"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: BACKGROUND MUSIC */}
+          {activeTab === 'music' && (
+            <div className="space-y-5">
+              <div className="p-5 rounded-2xl border border-[#EAD5CC] bg-[#FFFDF9] space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="h-11 w-11 rounded-2xl bg-[#FAD1DF]/70 text-[#C94162] flex items-center justify-center shrink-0">
+                    <Music className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-[#4B2E26] truncate">
+                      {mediaUrls.musicUrl
+                        ? draft.musicTitle || 'Uploaded Song'
+                        : 'No background music uploaded yet'}
+                    </p>
+                    <p className="text-xs text-[#7C584E]">
+                      Music plays smoothly across all four sections without restarting.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#E65C7B] text-white text-sm font-semibold hover:bg-[#D64969] cursor-pointer whitespace-nowrap">
+                    <Upload className="w-4 h-4" />
+                    <span>
+                      {mediaUrls.musicUrl ? 'Replace Audio File' : 'Upload Audio File'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      aria-label="Upload background music file"
+                      onChange={handleMusicUploadInput}
+                      className="sr-only"
+                    />
+                  </label>
+
+                  {mediaUrls.musicUrl && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={onToggleMusicPreview}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-[#DFC7BD] bg-white text-sm font-semibold text-[#4B2E26] hover:bg-[#FFF4EE] cursor-pointer whitespace-nowrap"
+                      >
+                        {isMusicPlaying ? (
+                          <>
+                            <Pause className="w-4 h-4" />
+                            <span>Pause Preview</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-4 h-4" />
+                            <span>Play Preview</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onRemoveMusic();
+                          setDraft((prev) => ({
+                            ...prev,
+                            hasMusic: false,
+                            musicTitle: '',
+                          }));
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#E6CFC5] text-sm font-medium text-[#9E2A43] hover:bg-[#FDE2E6] cursor-pointer whitespace-nowrap"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        <span>Remove</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {mediaUrls.musicUrl && (
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-semibold text-[#6B463C]">
+                    Display Song Title
+                  </span>
+                  <input
+                    type="text"
+                    value={draft.musicTitle}
+                    onChange={(e) =>
+                      setDraft({ ...draft, musicTitle: e.target.value })
+                    }
+                    placeholder="Our Special Song"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26]"
+                  />
+                </label>
+              )}
+            </div>
+          )}
+
+          {/* TAB 5: FINAL SURPRISE */}
+          {activeTab === 'final' && (
+            <div className="space-y-5">
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-[#6B463C]">
+                  Final Section Heading
+                </span>
+                <input
+                  type="text"
+                  value={draft.finalTitle}
+                  onChange={(e) =>
+                    setDraft({ ...draft, finalTitle: e.target.value })
+                  }
+                  placeholder="And Finally..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26]"
+                />
+              </label>
+
+              {/* Final Image Upload Card */}
+              <div className="p-4 rounded-2xl border border-[#EAD5CC] bg-[#FFFDF9] space-y-3">
+                <span className="text-xs font-semibold text-[#6B463C] block">
+                  Final Surprise Photograph
+                </span>
+                <div className="h-44 w-full rounded-xl bg-[#FDF5EF] border border-[#E8D2C6] overflow-hidden flex items-center justify-center">
+                  {mediaUrls.finalImageUrl ? (
+                    <img
+                      src={mediaUrls.finalImageUrl}
+                      alt="Final surprise preview"
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <div className="text-center space-y-1 text-[#9D7B70]">
+                      <ImagePlus className="w-6 h-6 mx-auto" />
+                      <p className="text-xs">No final photograph uploaded yet</p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-[#FAD1DF]/80 hover:bg-[#FAD1DF] text-xs sm:text-sm font-semibold text-[#4B2E26] cursor-pointer whitespace-nowrap">
+                    <Upload className="w-4 h-4" />
+                    <span>
+                      {mediaUrls.finalImageUrl ? 'Replace Photo' : 'Upload Photo'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      aria-label="Upload or replace final surprise photo"
+                      onChange={handleFinalUploadInput}
+                      className="sr-only"
+                    />
+                  </label>
+
+                  {mediaUrls.finalImageUrl && (
+                    <button
+                      type="button"
+                      onClick={onRemoveFinalImage}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl border border-[#E6CFC5] text-xs sm:text-sm font-medium text-[#9E2A43] hover:bg-[#FDE2E6] cursor-pointer whitespace-nowrap"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Remove</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-[#6B463C]">
+                  Final Message (paragraphs &amp; line breaks preserved)
+                </span>
+                <textarea
+                  rows={8}
+                  value={draft.finalMessage}
+                  onChange={(e) =>
+                    setDraft({ ...draft, finalMessage: e.target.value })
+                  }
+                  placeholder="Write your final romantic message here..."
+                  className="w-full px-4 py-3 rounded-2xl border border-[#DFC7BD] bg-[#FFFDF9] font-serif text-base leading-relaxed text-[#4B2E26] focus:outline-none focus:ring-2 focus:ring-[#E65C7B]/40 resize-y"
+                />
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-[#6B463C]">
+                  Closing Line
+                </span>
+                <input
+                  type="text"
+                  value={draft.finalClosingLine}
+                  onChange={(e) =>
+                    setDraft({ ...draft, finalClosingLine: e.target.value })
+                  }
+                  placeholder="Happy 4 Years, My Love ❤️"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFC7BD] bg-white text-sm text-[#4B2E26]"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+
+        {/* Sticky Bottom Action Bar */}
+        <footer className="px-5 sm:px-6 py-4 border-t border-[#EFE0D8] bg-[#FFF8F2] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div>
+            {!confirmReset ? (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl text-xs font-medium text-[#8C685D] hover:text-[#9E2A43] hover:bg-[#FDE2E6]/60 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset All</span>
+              </button>
+            ) : (
+              <div className="inline-flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onResetAll();
+                    setConfirmReset(false);
+                    setSaveFeedback('Reset to defaults.');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#9E2A43] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Confirm Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(false)}
+                  className="px-2.5 py-1.5 rounded-lg text-xs text-[#6B463C] hover:bg-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handlePreview}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl border border-[#DFC7BD] bg-white text-sm font-semibold text-[#4B2E26] hover:bg-[#FFF4EE] cursor-pointer whitespace-nowrap"
+            >
+              <Eye className="w-4 h-4" />
+              <span>Preview</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSave}
+              data-testid="studio-save-btn"
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#E65C7B] text-white text-sm font-semibold shadow-sm hover:bg-[#D64969] cursor-pointer whitespace-nowrap"
+            >
+              <Save className="w-4 h-4" />
+              <span>Save Changes</span>
+            </button>
+          </div>
+        </footer>
+      </div>
+    </div>
+  );
+};
