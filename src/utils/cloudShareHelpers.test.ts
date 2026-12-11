@@ -60,3 +60,57 @@ test('clampConfigForCloud clamps oversized fields to Firestore blueprint limits'
   assert.equal(clamped.photoCaptions.length, 10);
   assert.equal(clamped.photoCaptions[0].length, 240);
 });
+
+import {
+  formatFirebaseAuthError,
+  hasLocalCustomizations,
+  pickMostRecentSurprise,
+} from './cloudShareHelpers';
+
+test('hasLocalCustomizations detects written letters, captions, or local media', () => {
+  const clean = createDefaultConfig();
+  assert.equal(hasLocalCustomizations(clean, false), false);
+  assert.equal(hasLocalCustomizations(clean, true), true);
+
+  const withLetter = createDefaultConfig();
+  withLetter.loveLetterBody = 'Hello love';
+  assert.equal(hasLocalCustomizations(withLetter, false), true);
+});
+
+test('pickMostRecentSurprise chooses newest surprise by updatedAtMillis', () => {
+  const newest = pickMostRecentSurprise([
+    {
+      shareId: 'older_token_1234',
+      partnerOneName: 'A',
+      partnerTwoName: 'G',
+      updatedAtMillis: 1000,
+      photoCount: 2,
+      hasMusic: false,
+      hasLetter: true,
+    },
+    {
+      shareId: 'newer_token_1234',
+      partnerOneName: 'A',
+      partnerTwoName: 'G',
+      updatedAtMillis: 5000,
+      photoCount: 5,
+      hasMusic: true,
+      hasLetter: true,
+    },
+  ]);
+  assert.equal(newest?.shareId, 'newer_token_1234');
+  assert.equal(pickMostRecentSurprise([]), null);
+});
+
+test('formatFirebaseAuthError explains unauthorized-domain and popup blocks clearly', () => {
+  const domainMsg = formatFirebaseAuthError(
+    new Error('Firebase: Error (auth/unauthorized-domain).'),
+    '4-years-of-us-28qo.netlify.app'
+  );
+  assert.ok(domainMsg?.includes('4-years-of-us-28qo.netlify.app'));
+  assert.equal(
+    formatFirebaseAuthError(new Error('auth/popup-closed-by-user'), 'localhost'),
+    null
+  );
+});
+

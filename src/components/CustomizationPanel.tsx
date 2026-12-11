@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  CloudDownload,
   Copy,
   Download,
   ExternalLink,
@@ -15,6 +16,7 @@ import {
   Play,
   RotateCcw,
   Save,
+  Share2,
   Trash2,
   Upload,
   X,
@@ -42,10 +44,13 @@ import {
   parseKeepsakeBundle,
 } from '../utils/keepsakeBundle';
 import {
+  type CloudSurpriseSummary,
   buildShareUrl,
   buildWhatsAppShareUrl,
+  formatFirebaseAuthError,
 } from '../utils/cloudShareHelpers';
 import {
+  fetchLatestUserSurpriseSummary,
   getSavedPublishedShareId,
   publishSurpriseToCloud,
 } from '../utils/cloudSurpriseService';
@@ -71,6 +76,10 @@ interface CustomizationPanelProps {
   onClose: () => void;
   currentUser: User | null;
   authReady: boolean;
+  cloudSummary: CloudSurpriseSummary | null;
+  cloudSyncRevision: number;
+  onRestoreCloudSurprise: (shareId: string) => Promise<AnniversaryConfig | null>;
+  onCloudSummaryUpdated: (summary: CloudSurpriseSummary | null) => void;
 }
 
 const TABS: Array<{ id: StudioTab; label: string; page: PageId }> = [
@@ -103,6 +112,10 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
   onClose,
   currentUser,
   authReady,
+  cloudSummary,
+  cloudSyncRevision,
+  onRestoreCloudSurprise,
+  onCloudSummaryUpdated,
 }) => {
   const [draft, setDraft] = useState<AnniversaryConfig>(config);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
@@ -113,9 +126,27 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
     getSavedPublishedShareId()
   );
   const [isPublishingLink, setIsPublishingLink] = useState(false);
+  const [isRestoringCloud, setIsRestoringCloud] = useState(false);
   const [publishProgress, setPublishProgress] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
+
+  // Sync publishedShareId when a signed-in device discovers an existing cloud surprise
+  useEffect(() => {
+    if (cloudSummary?.shareId) {
+      setPublishedShareId((prev) => prev || cloudSummary.shareId);
+    }
+  }, [cloudSummary]);
+
+  const latestConfigRef = React.useRef(config);
+  latestConfigRef.current = config;
+
+  // Refresh draft immediately when background cloud restore completes on a new device/phone
+  useEffect(() => {
+    if (cloudSyncRevision > 0) {
+      setDraft(latestConfigRef.current);
+    }
+  }, [cloudSyncRevision]);
 
   const wasOpenRef = React.useRef(isOpen);
 
@@ -284,12 +315,13 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
       setIsSigningIn(true);
       setErrorFeedback(null);
       await signInWithPopup(auth, googleProvider);
-      setSaveFeedback('Signed in! Now click Create WhatsApp Link.');
+      setSaveFeedback('Signed in! Syncing your cloud surprise...');
       setTimeout(() => setSaveFeedback(null), 3000);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user')) {
-        setErrorFeedback('Could not complete Google sign-in. Please allow popups and try again.');
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      const friendly = formatFirebaseAuthError(err, host);
+      if (friendly) {
+        setErrorFeedback(friendly);
       }
     } finally {
       setIsSigningIn(false);
@@ -316,17 +348,45 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
       });
 
       setPublishedShareId(shareId);
-      setSaveFeedback('Your shareable WhatsApp surprise link is ready!');
+      const refreshedSummary = await fetchLatestUserSurpriseSummary(currentUser.uid).catch(
+        () => null
+      );
+      if (refreshedSummary) {
+        onCloudSummaryUpdated(refreshedSummary);
+      }
+      setSaveFeedback('Saved to cloud & WhatsApp surprise link is ready!');
       setTimeout(() => setSaveFeedback(null), 4000);
     } catch (err) {
       const message =
         err instanceof Error && err.message && !err.message.startsWith('{')
           ? err.message
-          : 'Could not publish your surprise link. Please check your connection and try again.';
+          : 'Could not save to cloud. Please check your connection and try again.';
       setErrorFeedback(message);
     } finally {
       setIsPublishingLink(false);
       setPublishProgress(null);
+    }
+  };
+
+  const handleRestoreFromCloudClick = async () => {
+    const targetShareId = cloudSummary?.shareId || publishedShareId;
+    if (!targetShareId) return;
+    try {
+      setIsRestoringCloud(true);
+      setErrorFeedback(null);
+      const restoredConfig = await onRestoreCloudSurprise(targetShareId);
+      if (restoredConfig) {
+        setDraft(restoredConfig);
+        setPublishedShareId(targetShareId);
+        setSaveFeedback('Loaded your saved photos, letters, and song onto this phone!');
+        setTimeout(() => setSaveFeedback(null), 4000);
+      } else {
+        setErrorFeedback('No saved cloud surprise was found for this link.');
+      }
+    } catch {
+      setErrorFeedback('Could not load from cloud. Please check your connection and try again.');
+    } finally {
+      setIsRestoringCloud(false);
     }
   };
 
@@ -338,6 +398,22 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
   const whatsappUrl = shareUrl
     ? buildWhatsAppShareUrl(shareUrl, draft.partnerOneName, draft.partnerTwoName)
     : null;
+
+  const supportsNativeShare =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  const handleNativeShare = async () => {
+    if (!shareUrl || !supportsNativeShare) return;
+    try {
+      await navigator.share({
+        title: `${draft.partnerOneName} ❤️ ${draft.partnerTwoName}`,
+        text: `I made an anniversary surprise for you! Tap to open with music:`,
+        url: shareUrl,
+      });
+    } catch {
+      // User dismissed share sheet
+    }
+  };
 
   const handleCopyShareUrl = async () => {
     if (!shareUrl) return;
@@ -614,7 +690,7 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
                             <span>{previewUrl ? 'Replace' : 'Upload'}</span>
                             <input
                               type="file"
-                              accept="image/*"
+                              accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.heic"
                               aria-label={`Upload or replace memory ${num}`}
                               onChange={(e) => handlePhotoUploadInput(idx, e)}
                               className="sr-only"
@@ -706,7 +782,7 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
                     </span>
                     <input
                       type="file"
-                      accept="audio/*"
+                      accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.flac"
                       aria-label="Upload background music file"
                       onChange={handleMusicUploadInput}
                       className="sr-only"
@@ -818,7 +894,7 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
                     </span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.heic"
                       aria-label="Upload or replace final surprise photo"
                       onChange={handleFinalUploadInput}
                       className="sr-only"
@@ -963,23 +1039,47 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-3">
+                    {currentUser.email && (
+                      <p className="text-xs text-[#6B463C]">
+                        Signed in as <strong>{currentUser.email}</strong>
+                      </p>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-2.5">
                       <button
                         type="button"
                         onClick={() => void handlePublishWhatsAppLink(false)}
-                        disabled={isPublishingLink}
+                        disabled={isPublishingLink || isRestoringCloud}
                         data-testid="publish-whatsapp-link-btn"
                         className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#E65C7B] text-white text-sm font-semibold shadow-sm hover:bg-[#D64969] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                       >
                         <Link2 className="w-4 h-4" />
                         <span>
                           {isPublishingLink
-                            ? 'Creating Link...'
+                            ? 'Saving to Cloud...'
                             : publishedShareId
-                              ? 'Update Surprise Link'
-                              : 'Create WhatsApp Link'}
+                              ? 'Save & Update Cloud Link'
+                              : 'Save to Cloud & Get Link'}
                         </span>
                       </button>
+
+                      {(cloudSummary?.shareId || publishedShareId) &&
+                        !isPublishingLink && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRestoreFromCloudClick()}
+                            disabled={isRestoringCloud}
+                            data-testid="restore-cloud-btn"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#DFC7BD] bg-white text-xs sm:text-sm font-semibold text-[#4B2E26] hover:bg-[#FFF4EE] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                          >
+                            <CloudDownload className="w-4 h-4 text-[#B43F61]" />
+                            <span>
+                              {isRestoringCloud
+                                ? 'Loading...'
+                                : 'Load Saved Cloud Data'}
+                            </span>
+                          </button>
+                        )}
 
                       {publishedShareId && !isPublishingLink && (
                         <button
@@ -1031,6 +1131,17 @@ export const CustomizationPanel: React.FC<CustomizationPanelProps> = ({
                             <MessageCircle className="w-4 h-4" />
                             <span>Send on WhatsApp</span>
                           </a>
+
+                          {supportsNativeShare && (
+                            <button
+                              type="button"
+                              onClick={handleNativeShare}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl border border-[#DFC7BD] bg-white text-sm font-semibold text-[#4B2E26] hover:bg-[#FFF4EE] cursor-pointer whitespace-nowrap"
+                            >
+                              <Share2 className="w-4 h-4" />
+                              <span>Share</span>
+                            </button>
+                          )}
 
                           <button
                             type="button"

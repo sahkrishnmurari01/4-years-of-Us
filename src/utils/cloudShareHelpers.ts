@@ -137,3 +137,49 @@ export function clampConfigForCloud(config: AnniversaryConfig): ClampedCloudText
     finalClosingLine: clampString(norm.finalClosingLine, 160),
   };
 }
+
+export function hasLocalCustomizations(
+  config: AnniversaryConfig,
+  hasAnyLocalMedia: boolean
+): boolean {
+  if (hasAnyLocalMedia) return true;
+  if (config.loveLetterBody.trim() !== '') return true;
+  if (config.finalMessage.trim() !== '') return true;
+  if (config.photos.some((slot) => slot.caption.trim() !== '')) return true;
+  return false;
+}
+
+export interface CloudSurpriseSummary {
+  shareId: string;
+  partnerOneName: string;
+  partnerTwoName: string;
+  updatedAtMillis: number;
+  photoCount: number;
+  hasMusic: boolean;
+  hasLetter: boolean;
+}
+
+export function pickMostRecentSurprise(
+  items: CloudSurpriseSummary[]
+): CloudSurpriseSummary | null {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  return [...items].sort((a, b) => b.updatedAtMillis - a.updatedAtMillis)[0] ?? null;
+}
+
+export function formatFirebaseAuthError(
+  error: unknown,
+  currentHostname: string
+): string | null {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  if (raw.includes('popup-closed-by-user') || raw.includes('cancelled-popup-request')) {
+    return null;
+  }
+  if (raw.includes('unauthorized-domain')) {
+    return `Add "${currentHostname}" in Firebase Console → Authentication → Settings → Authorized domains so Google Sign-In works on this website.`;
+  }
+  if (raw.includes('popup-blocked')) {
+    return 'Sign-in popup was blocked on your phone browser. Allow popups for this site and tap again.';
+  }
+  return 'Could not complete Google sign-in. Please allow popups and try again.';
+}
+

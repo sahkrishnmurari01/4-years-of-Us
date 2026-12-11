@@ -96,7 +96,7 @@ export const PageFinalSurprise: React.FC<PageFinalSurpriseProps> = ({
               <label className="flex flex-col items-center justify-center gap-3 min-h-[280px] sm:min-h-[340px] rounded-2xl border-2 border-dashed border-[#DFC3B8] bg-[#FFF8F3] hover:bg-[#FFF2F6] hover:border-[#E65C7B]/60 transition-colors cursor-pointer p-8 text-center">
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.heic"
                   aria-label="Upload final surprise photograph"
                   onChange={handleFileChange}
                   className="sr-only"

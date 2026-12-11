@@ -22,8 +22,16 @@ import {
   saveMediaBlobToStorage,
 } from './utils/indexedDbStorage';
 import type { KeepsakeBundle } from './utils/keepsakeBundle';
-import { parseShareIdFromSearch } from './utils/cloudShareHelpers';
-import { loadSharedSurpriseFromCloud } from './utils/cloudSurpriseService';
+import {
+  type CloudSurpriseSummary,
+  hasLocalCustomizations,
+  parseShareIdFromSearch,
+} from './utils/cloudShareHelpers';
+import {
+  fetchLatestUserSurpriseSummary,
+  loadSharedSurpriseFromCloud,
+  restoreCloudSurpriseToLocalStorage,
+} from './utils/cloudSurpriseService';
 import {
   HEART_TRANSITION_LOCK_MS,
   canTriggerHeartTransition,
@@ -82,6 +90,10 @@ export default function App() {
       ? 'loading'
       : 'idle'
   );
+  const [cloudSummary, setCloudSummary] = useState<CloudSurpriseSummary | null>(null);
+  const [cloudSyncRevision, setCloudSyncRevision] = useState(0);
+  const [localStorageLoaded, setLocalStorageLoaded] = useState(false);
+  const autoSyncedUidRef = useRef<string | null>(null);
 
   // Heart transition lock + romantic celebration bursts
   const isTransitioningRef = useRef(false);
@@ -95,6 +107,10 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
       setAuthReady(true);
+      if (!user) {
+        setCloudSummary(null);
+        autoSyncedUidRef.current = null;
+      }
     });
     return unsubscribe;
   }, []);
@@ -126,6 +142,7 @@ export default function App() {
         if (!active) return;
         setConfig(loadedConfig);
         setMediaUrls(loadedUrls);
+        setLocalStorageLoaded(true);
       });
     }
 
@@ -447,6 +464,75 @@ export default function App() {
     return freshConfig;
   };
 
+  const handleRestoreCloudSurprise = useCallback(
+    async (shareId: string): Promise<AnniversaryConfig | null> => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+      userPausedRef.current = false;
+      setIsPlaying(false);
+      setPlaybackBlocked(false);
+
+      const restored = await restoreCloudSurpriseToLocalStorage(shareId);
+      if (!restored) return null;
+
+      setMediaUrls((prev) => {
+        prev.photoUrls.forEach((u) => {
+          if (u && u.startsWith('blob:')) URL.revokeObjectURL(u);
+        });
+        if (prev.finalImageUrl && prev.finalImageUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(prev.finalImageUrl);
+        }
+        if (prev.musicUrl && prev.musicUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(prev.musicUrl);
+        }
+        return restored.mediaUrls;
+      });
+      setConfig(restored.config);
+      setCloudSyncRevision((v) => v + 1);
+      return restored.config;
+    },
+    []
+  );
+
+  // When signed in on a phone or fresh browser, discover saved cloud surprise & auto-restore if empty
+  useEffect(() => {
+    if (!authReady || !currentUser || activeShareId || !localStorageLoaded) return;
+    if (autoSyncedUidRef.current === currentUser.uid) return;
+    autoSyncedUidRef.current = currentUser.uid;
+
+    let active = true;
+    fetchLatestUserSurpriseSummary(currentUser.uid)
+      .then(async (summary) => {
+        if (!active || !summary) return;
+        setCloudSummary(summary);
+        const hasMedia =
+          mediaUrls.photoUrls.some(Boolean) ||
+          Boolean(mediaUrls.finalImageUrl) ||
+          Boolean(mediaUrls.musicUrl);
+        if (!hasLocalCustomizations(config, hasMedia)) {
+          await handleRestoreCloudSurprise(summary.shareId);
+        }
+      })
+      .catch(() => {
+        // Ignore non-blocking account lookup errors
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    activeShareId,
+    authReady,
+    config,
+    currentUser,
+    handleRestoreCloudSurprise,
+    localStorageLoaded,
+    mediaUrls.finalImageUrl,
+    mediaUrls.musicUrl,
+    mediaUrls.photoUrls,
+  ]);
+
   const openStudioToTab = (tab: StudioTab) => {
     setStudioTab(tab);
     setStudioOpen(true);
@@ -712,6 +798,10 @@ export default function App() {
         onClose={() => setStudioOpen(false)}
         currentUser={currentUser}
         authReady={authReady}
+        cloudSummary={cloudSummary}
+        cloudSyncRevision={cloudSyncRevision}
+        onRestoreCloudSurprise={handleRestoreCloudSurprise}
+        onCloudSummaryUpdated={setCloudSummary}
       />
     </div>
   );

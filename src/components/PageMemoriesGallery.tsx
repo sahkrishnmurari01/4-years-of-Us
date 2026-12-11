@@ -163,7 +163,7 @@ export const PageMemoriesGallery: React.FC<PageMemoriesGalleryProps> = ({
                     <label className="flex flex-col items-center justify-center gap-3 min-h-[240px] rounded-xl border-2 border-dashed border-[#DFC3B8] bg-[#FFFDF9]/80 hover:bg-[#FFF5F7] hover:border-[#E65C7B]/60 transition-colors cursor-pointer p-6 text-center">
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.heic"
                         aria-label={`Upload photo for memory ${slotNumber}`}
                         onChange={(e) => handleFileChange(idx, e)}
                         className="sr-only"
